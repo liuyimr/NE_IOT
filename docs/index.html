@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.4.3 (TCP 地址与串口服务器版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.4.4 (实验前稳定性修复版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -1832,6 +1832,13 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
   .clock .clk-t{display:none}
   .term.open{height:52vh}
   .cfg-drawer{width:100%;top:46vh;box-shadow:none;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0;overflow:hidden}
+  /* 报文行：窄屏让描述换行，否则 IP 与十六进制会被省略号吃掉 */
+  .pkt{grid-template-columns:56px 40px 14px 1fr 42px;gap:5px;padding:6px 8px;white-space:normal}
+  .pkt .desc{white-space:normal;line-height:1.5}
+  .pkt .desc small{display:block;margin-top:1px}
+  .pkt .hexline,.pkt .ip{margin-top:2px;white-space:normal;word-break:break-all}
+  .pkt .tm{font-size:9.5px}
+  .pkt .st{font-size:9px}
   /* 页面编辑器：手机上改为纵向堆叠，避免三栏被压成一条缝 */
   .pe-wrap{display:flex;flex-direction:column;overflow-y:auto}
   .pe-palette{flex:0 0 auto;max-height:32vh;border-right:0;border-bottom:1px solid var(--line)}
@@ -3363,6 +3370,20 @@ function revealDevice(d) {
   else if (sy + h > r.height - pad) { S.view.y -= (sy + h) - (r.height - pad); moved = true; }
   if (moved) applyView();
 }
+/* 统一删除设备：连线、画面数据源引用一起清掉，避免留下幽灵变量 */
+function removeDevice(id) {
+  if (!id) return;
+  S.devices = S.devices.filter(d => d.id !== id);
+  S.wires = S.wires.filter(w => w.a.d !== id && w.b.d !== id);
+  for (const d of S.devices) {
+    const pg = d.cfg && d.cfg.page;
+    if (pg && Array.isArray(pg.sources)) {
+      pg.sources = pg.sources.filter(s => String(s).split(':')[0] !== id);
+    }
+  }
+  if (S.activeDev === id) S.activeDev = null;
+  updateAnalogChannels(false); renderAll(); save();
+}
 function renderCard(d) {
   const def = DEFS[d.type];
   const val = devValue(d);
@@ -3788,20 +3809,13 @@ cardsEl.addEventListener('click', e => {
   const x = e.target.closest('.x');
   if (!x) return;
   e.stopPropagation();
-  const id = x.closest('.card').dataset.id;
-  S.devices = S.devices.filter(d => d.id !== id);
-  S.wires = S.wires.filter(w => w.a.d !== id && w.b.d !== id);
-  if (S.activeDev === id) S.activeDev = null;
-  updateAnalogChannels(false); renderAll(); save();
+  removeDevice(x.closest('.card').dataset.id);
 });
 cardsEl.addEventListener('contextmenu', e => {
   const card = e.target.closest('.card');
   if (!card) return;
   e.preventDefault();
-  const id = card.dataset.id;
-  S.devices = S.devices.filter(d => d.id !== id);
-  S.wires = S.wires.filter(w => w.a.d !== id && w.b.d !== id);
-  renderAll(); save();
+  removeDevice(card.dataset.id);
 });
 notesEl.addEventListener('dblclick', e => {
   const el = e.target.closest('.note'); if (!el) return;
@@ -3837,11 +3851,7 @@ window.addEventListener('keydown', e => {
     if (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
     if (selWire) { S.wires = S.wires.filter(w => w.id !== selWire); selWire = null; updateAnalogChannels(false); renderAll(); save(); }
     else if (selNote) { S.notes = S.notes.filter(n => n.id !== selNote); selNote = null; renderNotes(); save(); }
-    else if (S.activeDev) {
-      S.devices = S.devices.filter(d => d.id !== S.activeDev);
-      S.wires = S.wires.filter(w => w.a.d !== S.activeDev && w.b.d !== S.activeDev);
-      S.activeDev = null; updateAnalogChannels(false); renderAll(); save();
-    }
+    else if (S.activeDev) removeDevice(S.activeDev);
   }
   if (e.key === 'Escape') {
     if (typeof cfgDrawerOpen === 'function' && cfgDrawerOpen() && typeof closeConfig === 'function') closeConfig();
@@ -3990,6 +4000,7 @@ function termPrint(text, cls) {
   screenEl.scrollTop = screenEl.scrollHeight;
   const sess = conSessions.get(curConDev());
   if (sess) sess.lines.push({ text, cls, html: null });
+  return true;   /* 供 `return termPrint(...)` 表示"命令已处理"，避免再落到"未知命令" */
 }
 function termPrintHTML(html) {
   const div = document.createElement('div'); div.className = 'ln'; div.innerHTML = html;
@@ -4199,7 +4210,7 @@ function runCmd(line) {
     termPrint('本设备没有标准信号通道。', 'dim'); return;
   }
   if (cmd === 'fault') {
-    if (!d.cfg.sensor || !d.cfg.sensor.signal) return termPrint('只有 4–20mA / 0–10V 传感器支持故障注入。', 'err');
+    if (!d.cfg.sensor || !d.cfg.sensor.signal) return termPrint('故障注入只对 4–20mA / 0–10V 变送器有效 —— 双击变送器再输入。', 'err');
     const f = (a[1] || '').toLowerCase();
     if (!['none', 'break', 'short', 'over'].includes(f)) return termPrint('用法：fault none|break|short|over', 'err');
     d.cfg.fault = f; updateAnalogChannels(false); refreshCardsSoft(); drawWires(); save();
@@ -4359,8 +4370,29 @@ function runCmd(line) {
     issue(d, j, viaTcp ? 'tcp' : 'rtu');
     openWorkbench('packets'); return;
   }
+  /* 命令敲在了错误的设备上：直接告诉他该去哪台设备 */
+  const owner = CMD_OWNER[cmd] || (cmd === 'show' ? CMD_OWNER['show ' + (a[1] || '')] : '');
+  if (owner) {
+    termPrint('「' + cmd + (cmd === 'show' && a[1] ? ' ' + a[1] : '') + '」要在' + owner + '上执行 —— 双击画布上那台设备再输入。', 'warn');
+    return;
+  }
   termPrint('未知命令：' + cmd + '（输入 help 查看可用命令）', 'err');
 }
+/* 命令归属：用于"敲错设备"时的引导提示 */
+const CMD_OWNER = {
+  browse: ' OPC UA 客户端 / BACnet 客户端',
+  read: '主站（Modbus）或 OPC UA / BACnet 客户端',
+  'read AI:1': ' BACnet 客户端',
+  get: ' CoAP 节点', post: ' CoAP 节点', observe: ' CoAP 节点',
+  join: ' LoRa 节点', uplink: ' LoRa 节点 / NB-IoT 节点',
+  attach: ' NB-IoT 节点', sleep: ' NB-IoT 节点', wake: ' NB-IoT 节点',
+  connect: ' MQTT 节点', pub: ' MQTT 节点', will: ' MQTT 节点', drop: ' MQTT 节点',
+  rule: '规则引擎', map: '边缘网关',
+  'show clients': ' MQTT Broker', 'show topics': ' MQTT Broker', 'show subs': ' MQTT Broker',
+  'show nodes': ' OPC UA 服务器', 'show resources': ' CoAP 服务器', 'show objs': ' BACnet 设备',
+  'show devices': ' LoRa 服务器', 'show link': ' NB-IoT 基站', 'show lora': ' LoRa 节点',
+  'show mqtt': ' MQTT 节点', 'show signal': '变送器 / 采集模块'
+};
 cmdEl.addEventListener('keydown', e => {
   if (e.key === 'Enter') {
     const line = cmdEl.value.trim();
@@ -5269,17 +5301,32 @@ function drawPageCharts() {
     ctx.fillStyle = dark ? 'rgba(47,129,247,.12)' : 'rgba(47,129,247,.08)'; ctx.fill();
   });
 }
-function refreshPageWidgets() {
+let lastPgSig = '';
+function refreshPageWidgets(force) {
   if (!pageEdit) return;
+  /* 正在拖动组件时不要重绘画布，否则拖到一半会被打断 */
+  if (pageEdit.drag >= 0) return;
   const cv = document.getElementById('peCanvas');
+  if (!cv) return;
+  /* 数值没变就不重建，避免无意义闪烁（仿真停着时几乎不重绘） */
+  const ss = seriesList();
+  const sig = pageEdit.page.widgets.map(w => {
+    const s = ss.find(x => x.id === w.src);
+    return (s && s.val != null) ? Number(s.val).toFixed(2) : '—';
+  }).join('|') + '#' + pageEdit.page.widgets.length + '#' + pageEdit.sel;
+  if (!force && sig === lastPgSig) return;
+  lastPgSig = sig;
+  const ws = pageEdit.page.widgets;
+  cv.innerHTML = ws.length ? ws.map(pgWidgetHTML).join('') :
+    '<div class="pg-blank">组件为空 —— 从左侧点选组件加入页面</div>';
+  drawPageCharts();
+  /* 属性面板不在这里重建：定时刷新会把正在展开的下拉框/输入框顶掉 */
+}
+/* 只在选中变化、增删组件、切换预览时重建属性面板 */
+function renderPageProp() {
   const pv = document.getElementById('peProp');
-  if (cv) {
-    const ws = pageEdit.page.widgets;
-    cv.innerHTML = ws.length ? ws.map(pgWidgetHTML).join('') :
-      '<div class="pg-blank">组件为空 —— 从左侧点选组件加入页面</div>';
-    drawPageCharts();
-  }
-  if (pv) pv.innerHTML = pgPropHTML();
+  if (!pv || !pageEdit) return;
+  pv.innerHTML = pgPropHTML();
   bindPageProp();
 }
 function bindPageProp() {
@@ -5398,13 +5445,17 @@ function renderPageEditor() {
       if (a === 'down' && i < p.widgets.length - 1) { [p.widgets[i + 1], p.widgets[i]] = [p.widgets[i], p.widgets[i + 1]]; pageEdit.sel = i + 1; }
       renderPageEditor(); return;
     }
-    pageEdit.sel = i; refreshPageWidgets();
+    pageEdit.sel = i; refreshPageWidgets(true); renderPageProp();
   });
   canvas.addEventListener('dragstart', e => {
     const w = e.target.closest('.pg-widget'); if (!w) return;
     pageEdit.drag = Number(w.dataset.i); e.dataTransfer.effectAllowed = 'move';
   });
   canvas.addEventListener('dragover', e => { if (pageEdit.drag >= 0) e.preventDefault(); });
+  /* 拖拽取消（Esc / 拖到画布外）也要复位，否则定时刷新会一直跳过 */
+  canvas.addEventListener('dragend', () => {
+    if (pageEdit && pageEdit.drag >= 0) { pageEdit.drag = -1; refreshPageWidgets(true); }
+  });
   canvas.addEventListener('drop', e => {
     const w = e.target.closest('.pg-widget');
     if (!w || pageEdit.drag < 0) return;
@@ -5413,8 +5464,8 @@ function renderPageEditor() {
     const item = ws.splice(pageEdit.drag, 1)[0];
     ws.splice(to, 0, item); pageEdit.sel = to; pageEdit.drag = -1; renderPageEditor();
   });
-  refreshPageWidgets();
-  pageTimer = setInterval(refreshPageWidgets, 900);
+  lastPgSig = ''; refreshPageWidgets(true); renderPageProp();
+  pageTimer = setInterval(function () { refreshPageWidgets(false); }, 900);
 }
 
 /* ---------------- 导出独立 HTML 页面 ---------------- */
@@ -5919,7 +5970,7 @@ function handleMQTTCmd(cmd, a, d) {
     return true;
   }
   if (cmd === 'show' && lo === 'clients') {
-    if (!isBroker(d)) return termPrint('只有 Broker 支持 show clients。', 'err');
+    if (!isBroker(d)) return termPrint('show clients 要在 MQTT Broker 上执行 —— 双击 Broker 设备再输入。', 'err');
     const bs = mqttBrokerState(d), ids = Object.keys(bs.clients);
     termPrint('在线客户端（' + ids.length + '）：', 'hl');
     if (!ids.length) termPrint('  （无）', 'dim');
@@ -5932,7 +5983,7 @@ function handleMQTTCmd(cmd, a, d) {
     return true;
   }
   if (cmd === 'show' && lo === 'topics') {
-    if (!isBroker(d)) return termPrint('只有 Broker 支持 show topics。', 'err');
+    if (!isBroker(d)) return termPrint('show topics 要在 MQTT Broker 上执行 —— 双击 Broker 设备再输入。', 'err');
     const bs = mqttBrokerState(d), ts = Object.keys(bs.retained);
     termPrint('Retain 保留主题（' + ts.length + '）：', 'hl');
     if (!ts.length) termPrint('  （无）', 'dim');
@@ -5940,7 +5991,7 @@ function handleMQTTCmd(cmd, a, d) {
     return true;
   }
   if (cmd === 'show' && lo === 'subs') {
-    if (!isBroker(d)) return termPrint('只有 Broker 支持 show subs。', 'err');
+    if (!isBroker(d)) return termPrint('show subs 要在 MQTT Broker 上执行 —— 双击 Broker 设备再输入。', 'err');
     const ss = mqttBrokerState(d).subs;
     termPrint('订阅表（' + ss.length + '）：', 'hl');
     if (!ss.length) termPrint('  （无）', 'dim');
@@ -5948,7 +5999,7 @@ function handleMQTTCmd(cmd, a, d) {
     return true;
   }
   if (cmd === 'clear' && lo === 'retained') {
-    if (!isBroker(d)) return termPrint('只有 Broker 支持 clear retained。', 'err');
+    if (!isBroker(d)) return termPrint('clear retained 要在 MQTT Broker 上执行。', 'err');
     mqttBrokerState(d).retained = {}; termPrint('保留消息已清空。', 'warn'); save(); return true;
   }
   if (cmd === 'set' && (lo === 'report' || lo === 'topic' || lo === 'qos')) {
@@ -6155,7 +6206,7 @@ function handleOPC(cmd, a, d) {
   if (cmd === 'sub' && role === 'opcclient' && a[1] && !/^\//.test(a[1])) { opcSub(d, a[1]); return true; }
   if (cmd === 'unsub' && role === 'opcclient') { opcUnsub(d, a[1]); return true; }
   if (cmd === 'show' && lo === 'nodes') {
-    if (role !== 'opcserver') return termPrint('只有 OPC UA 服务器支持 show nodes。', 'err');
+    if (role !== 'opcserver') return termPrint('show nodes 要在 OPC UA 服务器上执行 —— 双击服务器设备再输入。', 'err');
     const nodes = opcNodes(d);
     termPrint('地址空间（' + nodes.length + ' 节点）：', 'hl');
     nodes.forEach((n, i) => termPrint('  [' + (i + 1) + '] ' + n.id + '  ' + n.name + '  ' + n.type +
@@ -6730,7 +6781,7 @@ function handleCoAP(cmd, a, d) {
   }
   if (cmd === 'post' && role === 'coapclient' && a[2] != null) { coapPost(d, a[1], a[2]); save(); return true; }
   if (cmd === 'show' && lo === 'resources') {
-    if (role !== 'coapserver') return termPrint('只有 CoAP 服务器支持 show resources。', 'err');
+    if (role !== 'coapserver') return termPrint('show resources 要在 CoAP 服务器上执行 —— 双击服务器设备再输入。', 'err');
     const rs = coapResources(d);
     termPrint('CoAP 资源表（' + rs.length + '）：', 'hl');
     rs.forEach((r, i) => termPrint('  [' + (i + 1) + '] ' + r.path.padEnd(12) + r.method.padEnd(5) +
@@ -6824,7 +6875,7 @@ function handleBAC(cmd, a, d) {
   if (cmd === 'read' && role === 'bacnetclient' && a[1]) { bacRead(d, a[1]); return true; }
   if (cmd === 'write' && role === 'bacnetclient' && a[2] != null) { bacWrite(d, a[1], a[2]); return true; }
   if (cmd === 'show' && lo === 'objects') {
-    if (role !== 'bacnetdev') return termPrint('只有 BACnet 设备支持 show objects。', 'err');
+    if (role !== 'bacnetdev') return termPrint('show objects 要在 BACnet 设备上执行 —— 双击那台设备再输入。', 'err');
     const os = bacObjects(d);
     termPrint('BACnet 对象（' + os.length + '）：', 'hl');
     os.forEach((o, i) => termPrint('  [' + (i + 1) + '] ' + o.id + '  ' + o.name + '  ' + o.type + ' = ' +
@@ -7575,6 +7626,8 @@ document.getElementById('mask').addEventListener('click', e => {
   if (!e.target.closest('.labcard')) return;
   const card = e.target.closest('.labcard'); if (!card) return;
   const l = LABS.find(x => x.id === card.dataset.id); if (!l) return;
+  if (S.devices.length && !confirm('加载「' + l.name + '」会替换当前画布上的 ' + S.devices.length +
+    ' 台设备和全部连线。\n如需保留当前进度，请先「导出工程」。\n\n继续加载？')) return;
   l.build();
   updateAnalogChannels(false);
   S.lab = l.id; S.labName = l.name;
@@ -7601,7 +7654,7 @@ function updateLabTag() {
 
 /* ---------------- 持久化 ---------------- */
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.4.3'];
+  const lines = ['@project NE_IOTSIM v1.4.4'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(d.cfg), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -7609,7 +7662,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.4.3', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.4.4', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' ? undefined : v)));
   return lines.join('\n');
@@ -7725,7 +7778,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.3 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.4 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -7877,7 +7930,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.4.3</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.4.4</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
