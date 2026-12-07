@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.4.5 (数据源联网与写变量版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.4.6 (供电与多站总线修复版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -2070,15 +2070,15 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
 /* ---------------- 设备定义 ---------------- */
 const DEFS = {
   thermo: {
-    name: '温湿度传感器', kind: 'sensor', icon: 'ic-thermo', model: 'Modbus RTU 从站',
-    ports: [{ n: 'A', t: 'rs485' }, { n: 'B', t: 'rs485' }],
+    name: '温湿度传感器', kind: 'sensor', icon: 'ic-thermo', model: 'Modbus RTU 从站 · 24V 供电',
+    ports: [{ n: 'A', t: 'rs485' }, { n: 'B', t: 'rs485' }, { n: 'PWR', t: 'pin' }, { n: 'GND', t: 'gnd' }],
     role: 'slave',
     cfg: { addr: 1, baud: 9600, parity: 'N', sample: 1000, sensor: { base: 26, amp: 3.5, period: 18000, reg: 40001, unit: '℃', digits: 1, min: 0, max: 60 } },
     regs: { 40001: 260, 40002: 520 }, note: '40001 温度×10 / 40002 湿度×10'
   },
   meter: {
-    name: '智能电表', kind: 'sensor', icon: 'ic-meter', model: 'Modbus RTU 从站',
-    ports: [{ n: 'A', t: 'rs485' }, { n: 'B', t: 'rs485' }],
+    name: '智能电表', kind: 'sensor', icon: 'ic-meter', model: 'Modbus RTU 从站 · 24V 供电',
+    ports: [{ n: 'A', t: 'rs485' }, { n: 'B', t: 'rs485' }, { n: 'PWR', t: 'pin' }, { n: 'GND', t: 'gnd' }],
     role: 'slave',
     cfg: { addr: 2, baud: 9600, parity: 'N', sample: 1000, sensor: { base: 220, amp: 6, period: 14000, reg: 40001, unit: 'V', digits: 1, min: 0, max: 300 } },
     regs: { 40001: 2200, 40002: 150, 40003: 3300 }, note: '40001 电压×10 / 40002 电流×10 / 40003 功率'
@@ -2451,7 +2451,8 @@ const COMPAT = {
   /* 开关量：干接点输出 ↔ DI 输入；也允许直接驱动指示灯（dry ↔ dry） */
   dry: ['di', 'dry'], di: ['dry'], drycom: ['drycom']
 };
-const MULTI_PORT = { rs485: 1, eth: 1, gnd: 1, ainneg: 1, aoutneg: 1, p24: 1, lora: 1, nb: 1, drycom: 1 };
+/* 每个端子最多接几根线：电源与公共地可以带多台设备，485 允许进/出两根，以太网口一般单线 */
+const MULTI_PORT = { rs485: 2, eth: 1, gnd: 8, ainneg: 1, aoutneg: 1, p24: 8, lora: 1, nb: 1, drycom: 4 };
 const WIRE_COL = {
   rs485: '#d29922', eth: '#3fb950',
   p24: '#f85149', pin: '#f85149', gnd: '#8b949e', ainneg: '#8b949e', aoutneg: '#8b949e',
@@ -2525,16 +2526,26 @@ function has24V(dev, port) {
 
 /* 沿同一媒介遍历连通设备（RS485 总线 / 以太网段） */
 function segment(startDev, startPort, medium) {
-  const seen = new Set([startDev.id]), out = [], q = [{ d: startDev, p: startPort }];
+  const seen = new Set([startDev.id]), out = [], q = [];
+  /* 起点设备的同类型端口属于同一条总线：RS485 的 A / B 只是一个端口的两个端子，
+     从 A 出发也要能看到接在 B 上的从站，否则第二台设备永远读不到 */
+  const startPorts = (DEFS[startDev.type].ports || []).filter(x => x.t === medium).map(x => x.n);
+  if (startPorts.length) startPorts.forEach(x => q.push({ d: startDev, p: x }));
+  else if (startPort) q.push({ d: startDev, p: startPort });
   while (q.length) {
     const cur = q.shift();
-    const oe = otherEnd(cur.d.id, cur.p);
-    if (!oe) continue;
-    const nd = byId(oe.d);
-    if (!nd || seen.has(nd.id)) continue;
-    if (portType(nd, oe.p) !== medium) continue;
-    seen.add(nd.id); out.push(nd);
-    for (const p of DEFS[nd.type].ports) if (p.t === medium) q.push({ d: nd, p: p.n });
+    /* 一个端子可能接多根线（485 菊花链），必须遍历全部连接，不能只看第一根 */
+    for (const w of S.wires) {
+      const atA = w.a.d === cur.d.id && w.a.p === cur.p;
+      const atB = w.b.d === cur.d.id && w.b.p === cur.p;
+      if (!atA && !atB) continue;
+      const oe = atA ? w.b : w.a;
+      const nd = byId(oe.d);
+      if (!nd || seen.has(nd.id)) continue;
+      if (portType(nd, oe.p) !== medium) continue;
+      seen.add(nd.id); out.push(nd);
+      for (const p of DEFS[nd.type].ports) if (p.t === medium) q.push({ d: nd, p: p.n });
+    }
   }
   return out;
 }
@@ -2730,6 +2741,15 @@ function answer(master, medium, fr, job, reqPkt) {
     master.state.err++;
     return;
   }
+  /* 从站没供电就不该应答：明确告诉学生接哪两根线，而不是笼统的"超时" */
+  if (!powered(target)) {
+    logPkt({ dir: 'RX', medium, src: '—', srcId: target.id, dst: master.name, dstId: master.id,
+      hex: 'TIMEOUT', fields: [], ok: false, desc: '从站无应答（未供电）',
+      status: 'err', job: clone(job),
+      note: target.name + ' 没有供电：PWR 未接 +24V 或 GND 未回到电源地。断电的从站在总线上不会应答，先给设备上电。' });
+    master.state.err++; target.state.err++;
+    return;
+  }
   if (medium === 'rtu' && Number(target.cfg.baud) !== Number(master.cfg.baud || 9600)) {
     const bad = hex(fr.bytes.slice(0, -2)) + ' XX XX';
     logPkt({ dir: 'RX', medium, src: target.name, srcId: target.id, dst: master.name, dstId: master.id,
@@ -2810,6 +2830,9 @@ function sampleSensors(dt) {
     if (!sen) continue;
     const period = Math.max(100, Number(cfg.sample) || 1000);
     if (S.sim.t - (d.state.lastSample || 0) < period) continue;
+    /* 没供电的从站不采样：真实设备断电后不会产生新数据 */
+    if (!powered(d)) { d.state.lastSample = S.sim.t; d.state.powerOff = true; continue; }
+    d.state.powerOff = false;
     d.state.lastSample = S.sim.t;
     sampled = true;
     const raw = Number(sen.base) + Number(sen.amp) * Math.sin(S.sim.t / Number(sen.period || 18000)) + (Math.random() - .5) * Number(sen.amp) * .12;
@@ -2985,6 +3008,20 @@ function canControl(consumer, target) {
   }
   return false;
 }
+/* 设备是否已供电：有 PWR 端子的设备必须接 24V 且 GND 回到电源地 */
+function powered(dev) {
+  if (!dev) return false;
+  const ps = DEFS[dev.type].ports || [];
+  const pins = ps.filter(p => p.t === 'pin');
+  if (!pins.length) return true;                       /* 不需要外部供电的设备 */
+  const gnds = ps.filter(p => p.t === 'gnd');
+  /* 有 GND 端子的（如温湿度传感器）要求 24V + 共地；
+     两线制变送器只有 "+" 与 "-"（信号兼供电），只要 "+" 接到 24V */
+  const pwrOk = pins.some(p => has24V(dev, p.n));
+  const gndOk = !gnds.length || gnds.some(p => grounded(dev.id, p.n));
+  return pwrOk && gndOk;
+}
+
 /* 展示端能否读到某台设备的数据（MQTT 主题另行判断） */
 function canReach(consumer, srcDev) {
   if (!consumer || !srcDev) return false;
@@ -3135,14 +3172,16 @@ function updateDiscrete() {
   for (const d of S.devices) {
     if (DEFS[d.type].kind !== 'dout') continue;
     const n = Number(d.cfg.channels) || 4;
-    d.state.ch = Array.from({ length: n }, (_, i) => ({ on: Number(d.coils[i + 1]) ? 1 : 0 }));
+    const pw = powered(d);
+    d.state.ch = Array.from({ length: n }, (_, i) => ({ on: pw && Number(d.coils[i + 1]) ? 1 : 0, pw }));
   }
   /* 2) DI 模块通道来自 DI 端子的干接点；同时回写寄存器与线圈供主站读取 */
   for (const d of S.devices) {
     if (DEFS[d.type].kind !== 'di') continue;
     const n = Number(d.cfg.channels) || 4;
+    const pw = powered(d);
     d.state.ch = Array.from({ length: n }, (_, i) => {
-      const lv = dryLevel(d.id, 'DI' + (i + 1));
+      const lv = pw ? dryLevel(d.id, 'DI' + (i + 1)) : 0;
       return { on: lv, wired: lv != null };
     });
     d.state.ch.forEach((c, i) => {
@@ -3772,7 +3811,15 @@ stage.addEventListener('pointerup', e => {
     const now = Date.now();
     if (lastTap && lastTap.id === g.id && now - lastTap.t < 350) {
       lastTap = { id: g.id, t: now, used: true };
-      if (typeof openConfig === 'function') openConfig(byId(g.id));
+      const dv = byId(g.id);
+      if (dv) {
+        S.activeDev = dv.id;
+        /* 看板 / 可视化终端双击进组态编辑，其它设备进配置抽屉 */
+        if (dv.type === 'dash' || dv.type === 'hmi') {
+          renderAll();
+          if (typeof openPageEditor === 'function') openPageEditor();
+        } else if (typeof openConfig === 'function') openConfig(dv);
+      }
     } else lastTap = { id: g.id, t: now, used: false };
   }
 
@@ -5586,6 +5633,11 @@ function renderPageEditor() {
       renderPageEditor(); return;
     }
     pageEdit.sel = i; refreshPageWidgets(true); renderPageProp();
+    /* 手机上属性面板在画布下方，选中后自动滚过去，省得学生找不到 */
+    if (window.innerWidth <= 760) {
+      const pr = document.getElementById('peProp');
+      if (pr) setTimeout(() => pr.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 40);
+    }
   });
   canvas.addEventListener('dragstart', e => {
     const w = e.target.closest('.pg-widget'); if (!w) return;
@@ -7229,6 +7281,7 @@ const LABS = [
     goal: '让主站通过 RS485 总线读到温湿度传感器的寄存器 40001（温度×10）与 40002（湿度×10）。',
     expect: '报文监视器出现 TX 01 03 00 00 00 02 + CRC 与 RX 应答帧；数据看板出现温度曲线并随仿真变化。',
     hint: [
+      '先看传感器有没有电：拓扑里已把 PSU 的 +24V / GND 接到「PWR / GND」。拔掉会读不到（提示从站未供电）。',
       '双击「Modbus 主站」，在控制台输入：poll 1 40001 2 every 1500',
       '打开「报文监视器」，看 TX 帧：01 03 00 00 00 02 CRC；点字节看字段解析。',
       '打开「数据看板」，温度曲线会随仿真时钟变化。'
@@ -7237,8 +7290,11 @@ const LABS = [
       S.devices = []; S.wires = []; S.notes = [];
       const m = addDevice('master', 120, 90, { name: 'Master-01' });
       const t = addDevice('thermo', 470, 90, { name: 'TH-01', cfg: { addr: 1, baud: 9600 } });
+      const ps = addDevice('psu', 470, 300, { name: 'PSU-24V' });
       S.wires.push({ id: uid('w'), a: { d: m.id, p: 'A' }, b: { d: t.id, p: 'A' } });
       S.wires.push({ id: uid('w'), a: { d: m.id, p: 'B' }, b: { d: t.id, p: 'B' } });
+      wireUp(ps, '+24V', t, 'PWR'); wireUp(ps, 'GND', t, 'GND');
+      S.notes.push({ id: uid('n'), x: 120, y: 300, text: '从站要供电：PSU +24V → 传感器 PWR，GND → 传感器 GND' });
       S.activeDev = m.id;
     }
   },
@@ -7276,8 +7332,10 @@ const LABS = [
       const m = addDevice('master', 70, 80, { name: 'Master-01' });
       const srv = addDevice('serialSrv', 360, 70, { name: 'SERIAL-01' });
       const th = addDevice('thermo', 670, 80, { name: 'TH-01' });
+      const ps = addDevice('psu', 670, 300, { name: 'PSU-24V' });
       wireUp(m, 'ETH', srv, 'ETH');
       wireUp(srv, 'A', th, 'A'); wireUp(srv, 'B', th, 'B');
+      wireUp(ps, '+24V', th, 'PWR'); wireUp(ps, 'GND', th, 'GND');
       S.notes.push({ id: uid('n'), x: 70, y: 320, text: '主站走 TCP，现场只有 RS485 —— 中间靠串口服务器转换' });
       S.activeDev = m.id;
     }
@@ -7392,7 +7450,10 @@ const LABS = [
       const dout = addDevice('dout', 380, 330, { name: 'DO-01' });
       const sw = addDevice('sw', 700, 70, { name: 'SW-01' });
       const lamp = addDevice('lamp', 700, 330, { name: 'HL-01' });
+      const ps = addDevice('psu', 90, 500, { name: 'PSU-24V' });
       wireUp(m, 'A', di, 'A'); wireUp(m, 'B', di, 'B');
+      wireUp(ps, '+24V', di, 'PWR'); wireUp(ps, 'GND', di, 'GND');
+      wireUp(ps, '+24V', dout, 'PWR'); wireUp(ps, 'GND', dout, 'GND');
       wireUp(sw, 'NO', di, 'DI1'); wireUp(sw, 'COM', di, 'COM');
       wireUp(dout, 'DO1', lamp, 'IN'); wireUp(dout, 'COM', lamp, 'COM');
       S.notes.push({ id: uid('n'), x: 90, y: 340, text: '点开关卡片的「闭合」→ DI 变 1；勾选 DO1 → 指示灯亮' });
@@ -7619,6 +7680,8 @@ const LABS = [
     build() {
       S.devices = []; S.wires = []; S.notes = [];
       const t = addDevice('thermo', 80, 90, { name: 'TH-01', cfg: { addr: 1, baud: 9600 } });
+      const ps = addDevice('psu', 80, 330, { name: 'PSU-24V' });
+      wireUp(ps, '+24V', t, 'PWR'); wireUp(ps, 'GND', t, 'GND');
       const gw = addDevice('gateway', 360, 90, { name: 'Edge-GW' });
       const sw = addDevice('switch', 640, 90, { name: 'SW-01' });
       const b = addDevice('broker', 880, 90, { name: 'Broker-01' });
@@ -7646,7 +7709,9 @@ const LABS = [
       S.devices = []; S.wires = []; S.notes = [];
       const m = addDevice('master', 140, 100, { name: 'Master-01' });
       const t = addDevice('thermo', 500, 100, { name: 'TH-01' });
+      const ps = addDevice('psu', 500, 320, { name: 'PSU-24V' });
       wireUp(m, 'A', t, 'A'); wireUp(m, 'B', t, 'B');
+      wireUp(ps, '+24V', t, 'PWR'); wireUp(ps, 'GND', t, 'GND');
       S.activeDev = m.id;
       updateAnalogChannels(false);
     }
@@ -7736,8 +7801,10 @@ const LABS = [
       S.devices = []; S.wires = []; S.notes = [];
       const m = addDevice('master', 120, 90, { name: 'Master-01', cfg: { baud: 9600 } });
       const t = addDevice('thermo', 470, 90, { name: 'TH-01', cfg: { addr: 1, baud: 19200 } });
+      const ps = addDevice('psu', 470, 320, { name: 'PSU-24V' });
       S.wires.push({ id: uid('w'), a: { d: m.id, p: 'A' }, b: { d: t.id, p: 'A' } });
       S.wires.push({ id: uid('w'), a: { d: m.id, p: 'B' }, b: { d: t.id, p: 'B' } });
+      wireUp(ps, '+24V', t, 'PWR'); wireUp(ps, 'GND', t, 'GND');
       m.cfg.polls.push({ slave: 1, start: 0, qty: 2, every: 1500, via: 'rtu', last: 0 });
       S.activeDev = m.id;
       S.notes.push({ id: uid('n'), x: 250, y: 270, text: '故障现象：只有 TX，没有 RX' });
@@ -7829,7 +7896,7 @@ function updateLabTag() {
 
 /* ---------------- 持久化 ---------------- */
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.4.5'];
+  const lines = ['@project NE_IOTSIM v1.4.6'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(d.cfg), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -7837,7 +7904,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.4.5', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.4.6', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' ? undefined : v)));
   return lines.join('\n');
@@ -7925,6 +7992,11 @@ function showHelp() {
     '组件有数值卡 / 仪表盘 / 实时曲线 / 状态灯 / <b>按钮（写变量）</b> / <b>设置值（写变量）</b> / 文字。' +
     '按钮点击即按「写入值」写寄存器或线圈（自动按比例换算），设置值组件运行时可输入。' +
     '终端可拖动排序、导出独立 HTML；Web 看板是只读固定布局，不可拖动、不提供导出。</p></div>' +
+    '<div class="kv"><b>供电与 485 多站接线</b><p>温湿度传感器、智能电表、DI/DO 模块都是 24V 供电：' +
+    '<b>PSU +24V → 设备 PWR，PSU GND → 设备 GND</b>，两根都接上才工作。没供电时主站会报「从站无应答（未供电）」，就不会误判成地址或波特率问题。' +
+    'RS485 多站两种接法都支持：① 主站 A 接第一台的 A、主站 B 接第二台的 B（A/B 本来就是同一对线）；' +
+    '② 菊花链 主站 A → 1# A → 2# A → 3# A。一个 485 端子允许进/出两根线，电源端子可带多台。' +
+    '报文监视器里如果只有 TX 没有 RX，按这个顺序查：设备供电 → 地址是否重复 → 波特率/校验位是否一致。</p></div>' +
     '<div class="kv"><b>读数不对怎么查</b><p>选中设备按 <code>diag</code>（或控制台输入）会打印：接线是否完整、信号回路是否闭合、异常原因、寄存器与线圈当前值、轮询任务、最近一条报文。' +
     '常见原因：4–20mA 回路少了 AI- 回 GND、模块 PWR/GND 没接、主站轮询的从站地址与设备地址不一致、读了一个没有数据的寄存器地址。</p></div>' +
     '<div class="kv"><b>Modbus TCP 的地址怎么定位</b><p>TCP 从站的定位是三样：<b>IP + 端口 + 单元 ID</b>。' +
@@ -7961,7 +8033,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.5 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.6 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8113,7 +8185,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.4.5</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.4.6</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
