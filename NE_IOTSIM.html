@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.4.4 (实验前稳定性修复版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.4.5 (数据源联网与写变量版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -1858,6 +1858,25 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
   .cfg-drawer.min .cfg-drawer-f{display:none}
 }
 
+/* ---- 页面组件：按钮 / 设置值 / 离线态 ---- */
+.pg-btn-wrap,.pg-set-wrap{display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin:auto 0}
+.pg-wbtn{
+  padding:7px 18px;border-radius:7px;border:1px solid #2f6fd0;
+  background:linear-gradient(180deg,#2f7ae5,#215fb8);color:#fff;font-size:13px;font-weight:600;cursor:pointer;
+}
+.pg-wbtn:hover{filter:brightness(1.12)}
+.pg-wbtn:active{transform:translateY(1px)}
+.pg-wbtn.sm{padding:6px 12px;font-size:12px}
+.pg-wbtn.off,.pg-wbtn[disabled]{background:#20262f;border-color:#333c48;color:#6b7a90;cursor:not-allowed}
+.pg-wset{
+  width:110px;padding:6px 9px;border-radius:6px;border:1px solid var(--line);
+  background:var(--bg3);color:var(--tx);font:13px var(--mono);
+}
+.pg-val.off{color:#6b7a90}
+.pg-chip.off{opacity:.55;border-style:dashed}
+.pg-chip.off::after{content:' 未连通';font-size:9px;color:#e3b341}
+.pg-src-empty b{color:var(--cy)}
+
 </style>
 </head>
 <body>
@@ -2934,9 +2953,48 @@ function updateAnalogChannels(hist) {
   }
 }
 
+/* 两台设备之间是否存在物理链路：同一条 485 总线、同一个以太网段，或经串口服务器转接。
+   数据展示（看板 / 可视化终端）靠它判断"能不能真读到"，没连线就读不到。 */
+function linked(a, b) {
+  if (!a || !b) return false;
+  if (a.id === b.id) return true;
+  const pa = DEFS[a.type].ports || [], pb = DEFS[b.type].ports || [];
+  if (pa.some(p => p.t === 'eth') && pb.some(p => p.t === 'eth')) {
+    const net = segment(a, 'ETH', 'eth');
+    if (net.includes(b)) return true;
+    for (const srv of net) {
+      if (DEFS[srv.type].role === 'serialgw' && segment(srv, 'A', 'rs485').includes(b)) return true;
+    }
+  }
+  if (pa.some(p => p.t === 'rs485') && pb.some(p => p.t === 'rs485')) {
+    if (segment(a, 'A', 'rs485').includes(b)) return true;
+  }
+  return false;
+}
+/* 控制端能否操作某台设备：直连，或经同网段的采集设备（主站 / PLC / 网关）转到 485 总线 */
+function canControl(consumer, target) {
+  if (!consumer || !target) return false;
+  if (linked(consumer, target)) return true;
+  const pa = DEFS[consumer.type].ports || [];
+  if (!pa.some(p => p.t === 'eth')) return false;
+  for (const mid of segment(consumer, 'ETH', 'eth')) {
+    const role = DEFS[mid.type].role;
+    if (role === 'master' || role === 'both' || mid.type === 'plc') {
+      if (segment(mid, 'A', 'rs485').includes(target)) return true;
+    }
+  }
+  return false;
+}
+/* 展示端能否读到某台设备的数据（MQTT 主题另行判断） */
+function canReach(consumer, srcDev) {
+  if (!consumer || !srcDev) return false;
+  if (consumer.id === srcDev.id) return true;
+  return linked(consumer, srcDev);
+}
+
 /* ---------------- 图表 / 页面统一数据源 ---------------- */
-function seriesList() {
-  const out = typeof topicSeries === 'function' ? topicSeries() : [];
+function seriesList(consumer) {
+  const out = typeof topicSeries === 'function' ? topicSeries(consumer) : [];
   for (const d of S.devices) {
     const def = DEFS[d.type], sen = d.cfg.sensor;
     if (sen) {
@@ -2944,14 +3002,16 @@ function seriesList() {
         id: d.id + ':0', devId: d.id, name: d.name, unit: sen.unit || '',
         min: Number(sen.min) || 0, max: Number(sen.max) || 100,
         digits: Number(sen.digits) || 0, val: d.state.val,
-        hist: d.history || [], mode: sen.signal || '寄存器', status: (d.state.signal || {}).ok
+        hist: d.history || [], mode: sen.signal || '寄存器', status: (d.state.signal || {}).ok,
+        srcDev: d, reachable: canReach(consumer, d)
       });
     }
     if (def.ao) {
       (d.state.out || []).forEach((o, i) => out.push({
         id: d.id + ':ao' + i, devId: d.id, name: d.name + ' · AO' + (i + 1),
         unit: o.sigUnit, min: o.mode === '4-20mA' ? 4 : 0, max: o.mode === '4-20mA' ? 20 : 10,
-        digits: 2, val: o.sig, hist: o.hist || [], mode: o.mode, status: o.ok
+        digits: 2, val: o.sig, hist: o.hist || [], mode: o.mode, status: o.ok,
+        srcDev: d, reachable: canReach(consumer, d)
       }));
     }
     if (def.kind === 'io') {
@@ -2960,7 +3020,8 @@ function seriesList() {
         out.push({
           id: d.id + ':' + i, devId: d.id, name: d.name + ' · AI' + (i + 1),
           unit: c.unit || '', min: c.min, max: c.max, digits: c.digits,
-          val: c.val, hist: c.hist || [], mode: c.mode || '—', status: c.ok
+          val: c.val, hist: c.hist || [], mode: c.mode || '—', status: c.ok,
+          srcDev: d, reachable: canReach(consumer, d)
         });
       });
     }
@@ -2981,7 +3042,10 @@ function seriesList() {
         digits: Number(v.digits) || 0,
         val: r.val, hist,
         mode: (r.dev ? r.dev.name : (r.err || '—')) + ' · ' + (r.key || String(Number(v.reg) || 40001)),
-        status: r.has, err: r.err || null
+        status: r.has, err: r.err || null,
+        srcDev: r.dev || null, owner: d, varDef: v,
+        /* 变量要两段链路都通：展示端 ↔ 采集设备（主站/PLC），采集设备 ↔ 从站 */
+        reachable: !!(r.dev && canReach(consumer || d, d) && canReach(d, r.dev))
       });
     });
   }
@@ -4521,11 +4585,11 @@ document.getElementById('pktFilter').addEventListener('change', e => { pktFilter
 /* pktClear 由 bindUI 统一绑定 */
 
 /* ---------------- 数据看板 ---------------- */
-function sensorDevices() { return seriesList(); }
+function sensorDevices() { return seriesList().filter(s => s.varDef); }
 function drawChart() {
   const cs = document.querySelectorAll('.dash-canvas');
   if (!cs.length) return;
-  const ss = seriesList();
+  const ss = sensorDevices();
   cs.forEach((cv, idx) => {
     const s = ss[idx]; if (!s) return;
     const ctx = cv.getContext('2d');
@@ -4565,9 +4629,9 @@ function drawChart() {
 }
 function renderDashCharts() {
   const box = document.getElementById('dashCharts');
-  const ss = seriesList();
+  const ss = seriesList().filter(s => s.varDef);
   if (!ss.length) {
-    box.innerHTML = '<div class="wk-empty">从设备库添加传感器 / 模拟量输入模块并接线，再启动仿真时钟，这里就会画线。</div>';
+    box.innerHTML = '<div class="wk-empty">还没有建立变量。<br>在主站 / PLC 的配置抽屉 → 「变量映射表」里加一行（变量名 + 从站 + 寄存器），启动仿真后这里就会画线。</div>';
     return;
   }
   box.innerHTML = ss.map((s, i) =>
@@ -4594,9 +4658,11 @@ function loop(ts) {
     document.getElementById('clkTime').textContent = clock(S.sim.t);
     if (wkMode === 'packets') updatePacketsLive();
     if (wkMode === 'dash') {
-      seriesList().forEach((s, i) => {
+      sensorDevices().forEach((s, i) => {
         const el = document.getElementById('dv' + i);
-        if (el && s.val != null) el.textContent = Number(s.val).toFixed(s.digits);
+        if (!el) return;
+        el.textContent = s.reachable === false ? '--'
+          : (s.val != null && isFinite(s.val) ? Number(s.val).toFixed(s.digits) : '--');
       });
     }
   }
@@ -5156,33 +5222,63 @@ function applyCfgChange(d) {
 let pageEdit = null, pageTimer = 0;
 const PG_TYPES = [
   { t: 'value', n: '数值卡' }, { t: 'gauge', n: '仪表盘' }, { t: 'chart', n: '实时曲线' },
-  { t: 'status', n: '状态指示' }, { t: 'text', n: '文字标题' }
+  { t: 'status', n: '状态指示' }, { t: 'button', n: '按钮（写变量）' },
+  { t: 'setter', n: '设置值（写变量）' }, { t: 'text', n: '文字标题' }
 ];
+/* 写入变量：只允许已建立、且当前画面连得上的项目变量 */
+function writeVar(consumer, srcId, value, wkind) {
+  const s = seriesList(consumer).find(x => x.id === srcId);
+  if (!s || !s.varDef) return { err: '目标变量不存在，先去变量表建立' };
+  if (!s.reachable) return { err: '未连通：先把画面设备接到变量的来源设备' };
+  const v = s.varDef, dev = s.srcDev;
+  if (!dev) return { err: '变量来源设备已删除' };
+  const scale = Number.isFinite(Number(v.scale)) && Number(v.scale) !== 0 ? Number(v.scale) : 1;
+  const raw = Math.round(Number(value) / scale);
+  if (!Number.isFinite(raw)) return { err: '写入值无效' };
+  if (wkind === 'coil') {
+    const n = Number(v.coil || v.reg || 1);
+    dev.coils[n] = raw ? 1 : 0;
+  } else {
+    dev.regs[String(Number(v.reg) || 40001)] = raw;
+  }
+  if (typeof refreshCardsSoft === 'function') refreshCardsSoft();
+  return { ok: true, dev, raw };
+}
 function pageOf(d) {
   if (!d.cfg.page) d.cfg.page = { title: '监控页面', widgets: [], sources: [] };
   if (!Array.isArray(d.cfg.page.widgets)) d.cfg.page.widgets = [];
   if (!Array.isArray(d.cfg.page.sources)) d.cfg.page.sources = [];
   return d.cfg.page;
 }
-/* 可视化终端专用：按设备分组列出可加入画面的变量 */
+/* 数据源只列「手动建立的项目变量」：训练学生像真实组态软件那样先建变量表，
+   设备原始通道不会自动出现。可达性按当前画面所在设备判断。 */
+function pgVarList(consumer) {
+  /* 可绑定的数据源：手动建立的项目变量 + 已订阅的 MQTT 主题（订阅本身就是显式动作） */
+  return seriesList(consumer).filter(s => s.varDef || s.topicVar);
+}
 function pgSourcesHTML(d, p) {
-  const ss = seriesList();
+  const ss = pgVarList(d);
   const added = new Set(p.sources || []);
+  if (!ss.length) {
+    return '<div class="pg-src-empty">还没有可绑定的变量。<br><br>' +
+      '先在「Modbus 主站」或「PLC」的配置抽屉里打开<b>变量映射表</b>，' +
+      '添加一行：变量名 + 从站 + 寄存器（如 40001），保存后回到这里。</div>';
+  }
   const groups = new Map();
   ss.forEach(s => {
-    const k = s.devId;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(s);
+    const owner = s.owner ? s.owner.id : s.devId;
+    if (!groups.has(owner)) groups.set(owner, []);
+    groups.get(owner).push(s);
   });
-  if (!groups.size) return '<div class="pg-src-empty">画布上还没有可绑定的设备。<br>先添加传感器 / AI 模块 / 主站，再回来这里选变量。</div>';
-  let h = '<div class="pg-src-tip">点变量加入画面数据源；已加入的组件可直接绑定。</div>';
+  let h = '<div class="pg-src-tip">点变量加入画面数据源；灰色表示当前画面还没连到它的来源。</div>';
   groups.forEach((list, devId) => {
     const dev = byId(devId);
     h += '<details class="pg-src-dev" open>' +
       '<summary><b>' + esc(dev ? dev.name : devId) + '</b><i>' + list.length + ' 个变量</i></summary>' +
       '<div class="pg-src-chips">' + list.map(s =>
-        '<button class="pg-chip' + (added.has(s.id) ? ' on' : '') + '" data-src="' + esc(s.id) + '" title="' +
-        esc(s.name + (s.unit ? '（' + s.unit + '）' : '')) + '">' +
+        '<button class="pg-chip' + (added.has(s.id) ? ' on' : '') + (s.reachable ? '' : ' off') +
+        '" data-src="' + esc(s.id) + '" title="' +
+        esc(s.name + (s.unit ? '（' + s.unit + '）' : '') + ' · ' + (s.reachable ? '已连通' : '未连通：先接好网络')) + '">' +
         esc(s.name) + (s.unit ? ' <em>' + esc(s.unit) + '</em>' : '') + '</button>').join('') +
       '</div></details>';
   });
@@ -5200,16 +5296,19 @@ function openPageEditor() {
 }
 
 function pgWidgetHTML(w, i) {
-  const ss = seriesList();
+  const owner = pageEdit ? byId(pageEdit.devId) : null;
+  const ss = seriesList(owner);
   const s = ss.find(x => x.id === w.src);
+  const off = !!(s && s.reachable === false);
   const digits = w.digits == null ? (s ? s.digits : 0) : Number(w.digits);
-  const val = s && s.val != null && isFinite(s.val) ? Number(s.val).toFixed(digits) : '—';
+  const val = off ? '--' : (s && s.val != null && isFinite(s.val) ? Number(s.val).toFixed(digits) : '—');
   const unit = w.unit || (s ? s.unit : '') || '';
   let body = '';
   if (w.t === 'value') {
-    body = '<div class="pg-val">' + esc(val) + '<small>' + esc(unit) + '</small></div>';
+    body = '<div class="pg-val' + (off ? ' off' : '') + '">' + esc(val) + '<small>' + esc(unit) + '</small></div>' +
+      (off ? '<div class="pg-cap">未连通 · 先接好网络</div>' : '');
   } else if (w.t === 'gauge') {
-    const pct = s && s.val != null ? Math.max(0, Math.min(1, (s.val - s.min) / ((s.max - s.min) || 1))) : 0;
+    const pct = (!off && s && s.val != null) ? Math.max(0, Math.min(1, (s.val - s.min) / ((s.max - s.min) || 1))) : 0;
     const arc = 207.3;
     body = '<div class="pg-gauge"><svg viewBox="0 0 110 100">' +
       '<path d="M15 82 A44 44 0 1 1 95 82" fill="none" stroke="var(--line)" stroke-width="9" stroke-linecap="round"/>' +
@@ -5220,14 +5319,25 @@ function pgWidgetHTML(w, i) {
       '<div class="grange">' + esc(s ? s.min : '—') + ' ~ ' + esc(s ? s.max : '—') + '</div></div>';
   } else if (w.t === 'chart') {
     body = '<canvas class="pg-chart" data-src="' + esc(w.src || '') + '"></canvas>' +
-      '<div class="pg-cap">' + esc(s ? s.mode || '' : '未绑定数据源') + '</div>';
+      '<div class="pg-cap">' + esc(off ? '未连通 · 无数据' : (s ? s.mode || '' : '未绑定数据源')) + '</div>';
   } else if (w.t === 'status') {
     const hi = Number(w.hi);
     const bad = s && s.val != null && isFinite(hi) && s.val > hi;
-    const cls = !s ? 'off' : bad ? 'bad' : 'ok';
+    const cls = (!s || off) ? 'off' : bad ? 'bad' : 'ok';
     body = '<div class="pg-status ' + cls + '"><i></i><b>' + (cls === 'off' ? '无数据' : bad ? '告警' : '正常') + '</b>' +
       '<span>' + esc(val) + ' ' + esc(unit) + '</span></div>' +
       '<div class="pg-cap">阈值 ' + esc(w.hi == null ? '未设置' : w.hi + unit) + '</div>';
+  } else if (w.t === 'button') {
+    const on = s && s.reachable !== false && w.src;
+    body = '<div class="pg-btn-wrap"><button class="pg-wbtn' + (on ? '' : ' off') + '" data-wbtn="' + i + '"' +
+      (on ? '' : ' disabled') + '>' + esc(w.title || '执行') + '</button>' +
+      '<div class="pg-cap">写入 ' + esc(w.value == null ? 1 : w.value) + (off ? ' · 未连通' : '') + '</div></div>';
+  } else if (w.t === 'setter') {
+    const on = s && s.reachable !== false && w.src;
+    body = '<div class="pg-set-wrap"><input class="pg-wset" data-wset="' + i + '" type="number" step="any" value="' +
+      esc(w.value == null ? 0 : w.value) + '"' + (on ? '' : ' disabled') + ' />' +
+      '<button class="pg-wbtn sm" data-wbtn="' + i + '"' + (on ? '' : ' disabled') + '>写入</button>' +
+      '<div class="pg-cap">' + (off ? '未连通 · 不可写入' : '写寄存器 / 线圈') + '</div></div>';
   } else if (w.t === 'text') {
     body = '<div class="pg-text">' + esc(w.text || '双击文字组件，在右侧编辑内容') + '</div>';
   }
@@ -5244,18 +5354,19 @@ function pgWidgetHTML(w, i) {
 function pgPropHTML() {
   const w = pageEdit.page.widgets[pageEdit.sel];
   if (!w || pageEdit.preview) return '<div class="pg-empty">点选组件编辑属性<br><small>左侧点击可添加组件</small></div>';
-  const ss = seriesList();
   const owner = byId(pageEdit.devId);
+  const ss = pgVarList(owner);
   const isH = owner && DEFS[owner.type].appKind === 'hmi';
   const added = new Set(isH ? (pageEdit.page.sources || []) : []);
   /* 可视化终端：已加入画面的变量排前面并标 ★；看板：全量只读 */
   const ordered = isH ? ss.slice().sort((a, b) => (added.has(b.id) ? 1 : 0) - (added.has(a.id) ? 1 : 0)) : ss;
   const opt = '<option value="">— 无 —</option>' + ordered.map(s =>
     '<option value="' + esc(s.id) + '"' + (w.src === s.id ? ' selected' : '') + '>' +
-    (added.has(s.id) ? '★ ' : '') + esc(s.name) + (s.unit ? '（' + esc(s.unit) + '）' : '') + '</option>').join('');
-  const srcHint = isH && !added.size
-    ? '<div class="pg-hint">还没有把变量加入画面：先点左侧「设备与变量」里的变量，再回到这里绑定。</div>'
-    : '';
+    (added.has(s.id) ? '★ ' : '') + esc(s.name) + (s.unit ? '（' + esc(s.unit) + '）' : '') +
+    (s.reachable ? '' : ' · 未连通') + '</option>').join('');
+  const srcHint = !ss.length
+    ? '<div class="pg-hint">还没有变量：先去主站 / PLC 的「变量映射表」建一行，再回来绑定。</div>'
+    : (isH && !added.size ? '<div class="pg-hint">先点左侧「设备与变量」里的变量加入画面，再在这里绑定。</div>' : '');
   let h = '<h4>组件属性</h4><label>标题<input id="pTitle" value="' + esc(w.title || '') + '"></label>';
   if (w.t === 'text') {
     h += '<label>文字内容<textarea id="pText" rows="4">' + esc(w.text || '') + '</textarea></label>';
@@ -5265,6 +5376,13 @@ function pgPropHTML() {
       '<label>小数位<select id="pDigits">' + [0, 1, 2, 3].map(n =>
         '<option value="' + n + '"' + (Number(w.digits) === n ? ' selected' : '') + '>' + n + ' 位</option>').join('') + '</select></label>';
     if (w.t === 'status') h += '<label>告警阈值<input id="pHi" value="' + esc(w.hi == null ? '' : w.hi) + '" placeholder="超过即告警"></label>';
+    if (w.t === 'button' || w.t === 'setter') {
+      h += '<label>写入值<input id="pVal" type="number" step="any" value="' + esc(w.value == null ? (w.t === 'button' ? 1 : 0) : w.value) + '"' +
+        (w.t === 'setter' ? ' placeholder="默认值，运行时可改"' : '') + '></label>' +
+        '<label>写入到<select id="pWkind">' +
+        '<option value="reg"' + (w.wkind !== 'coil' ? ' selected' : '') + '>保持寄存器</option>' +
+        '<option value="coil"' + (w.wkind === 'coil' ? ' selected' : '') + '>线圈（开关量）</option></select></label>';
+    }
   }
   h += '<label>宽度<select id="pSpan"><option value="1"' + (Number(w.span) !== 2 ? ' selected' : '') + '>半宽</option>' +
     '<option value="2"' + (Number(w.span) === 2 ? ' selected' : '') + '>整行</option></select></label>' +
@@ -5275,8 +5393,9 @@ function pgPropHTML() {
 
 function drawPageCharts() {
   document.querySelectorAll('#peCanvas .pg-chart').forEach(cv => {
-    const s = seriesList().find(x => x.id === cv.dataset.src);
-    if (!s) return;
+    const owner = pageEdit ? byId(pageEdit.devId) : null;
+    const s = seriesList(owner).find(x => x.id === cv.dataset.src);
+    if (!s || s.reachable === false) return;
     const w = cv.clientWidth, h = cv.clientHeight;
     if (!w || !h) return;
     const dpr = window.devicePixelRatio || 1;
@@ -5309,7 +5428,7 @@ function refreshPageWidgets(force) {
   const cv = document.getElementById('peCanvas');
   if (!cv) return;
   /* 数值没变就不重建，避免无意义闪烁（仿真停着时几乎不重绘） */
-  const ss = seriesList();
+  const ss = seriesList(byId(pageEdit.devId));
   const sig = pageEdit.page.widgets.map(w => {
     const s = ss.find(x => x.id === w.src);
     return (s && s.val != null) ? Number(s.val).toFixed(2) : '—';
@@ -5353,10 +5472,13 @@ function bindPageProp() {
   bind('pText', v => w.text = v);
   bind('pHi', v => w.hi = v === '' ? null : Number(v));
   bind('pSpan', v => w.span = Number(v));
+  bind('pVal', v => { w.value = Number(v); });
+  const wk = document.getElementById('pWkind');
+  if (wk) wk.onchange = e => { w.wkind = e.target.value; renderPageEditor(); };
   const src = document.getElementById('pSrc');
   if (src) src.onchange = e => {
     w.src = e.target.value;
-    const s = seriesList().find(x => x.id === w.src);
+    const s = seriesList(byId(pageEdit.devId)).find(x => x.id === w.src);
     if (s) { w.unit = s.unit; w.digits = s.digits; }
     renderPageEditor();
   };
@@ -5421,15 +5543,18 @@ function renderPageEditor() {
     if (prop) { prop.innerHTML = pgPropHTML(); bindPageProp(); }
   });
   modal.querySelectorAll('.pg-add').forEach(b => b.onclick = () => {
-    const t = b.dataset.t, ss = seriesList();
+    const t = b.dataset.t, ss = pgVarList(byId(pageEdit.devId));
     /* 可视化终端：优先绑定用户已加入画面的第一个变量 */
     const pref = (isHMI && (p.sources || []).length) ? ss.find(x => x.id === p.sources[0]) : null;
     const s = pref || ss[0];
+    const isWrite = t === 'button' || t === 'setter';
     p.widgets.push({
       t, title: (PG_TYPES.find(x => x.t === t) || {}).n || t,
       src: t === 'text' ? '' : (s ? s.id : ''), unit: s ? s.unit : '', digits: s ? s.digits : 1,
       hi: t === 'status' ? (s ? s.max * .8 : '') : null, span: t === 'chart' ? 2 : 1,
-      text: t === 'text' ? '在这里输入说明文字' : ''
+      text: t === 'text' ? '在这里输入说明文字' : '',
+      value: isWrite ? (t === 'button' ? 1 : 0) : undefined,
+      wkind: isWrite ? 'reg' : undefined
     });
     pageEdit.sel = p.widgets.length - 1; pageEdit.preview = false;
     renderPageEditor();
@@ -5438,6 +5563,21 @@ function renderPageEditor() {
   canvas.addEventListener('click', e => {
     const w = e.target.closest('.pg-widget'); if (!w || pageEdit.preview) return;
     const i = Number(w.dataset.i), act = e.target.closest('[data-act]');
+    const wb = e.target.closest('[data-wbtn]');
+    if (wb) {
+      e.stopPropagation();
+      const wd = p.widgets[Number(wb.dataset.wbtn)];
+      const owner = byId(pageEdit.devId);
+      let val = wd.value == null ? 1 : Number(wd.value);
+      if (wd.t === 'setter') {
+        const inp = document.querySelector('[data-wset="' + wb.dataset.wbtn + '"]');
+        val = inp ? Number(inp.value) : val;
+      }
+      const r = writeVar(owner, wd.src, val, wd.wkind);
+      toast(r.ok ? '已写入 ' + r.dev.name + ' = ' + val : r.err);
+      refreshPageWidgets(true);
+      return;
+    }
     if (act) {
       const a = act.dataset.act;
       if (a === 'del') { p.widgets.splice(i, 1); pageEdit.sel = Math.max(0, i - 1); }
@@ -5489,6 +5629,9 @@ const EXPORT_CSS = `
 .pg-status.bad i{background:#f85149;box-shadow:0 0 0 5px rgba(248,81,73,.16)}
 .pg-status b{font-size:20px}.pg-status span{margin-left:auto;font-family:Consolas,monospace;color:#9fb0c8}
 .pg-text{margin:auto;font-size:14px;line-height:1.9;color:#c9d5e6}
+.pg-btn-wrap{display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin:auto 0}
+.pg-wbtn{padding:7px 18px;border-radius:7px;border:1px solid #2f6fd0;background:linear-gradient(180deg,#2f7ae5,#215fb8);color:#fff;font-size:13px;font-weight:600;cursor:pointer}
+.pg-wbtn.off{background:#20262f;border-color:#333c48;color:#6b7a90}
 .pg-ft{padding:12px 26px 26px;text-align:center;color:#5f6f88;font-size:11px}
 @media(max-width:900px){.pg-grid{grid-template-columns:repeat(2,1fr)}.pg-hd small{display:none}}
 @media(max-width:560px){.pg-grid{grid-template-columns:1fr;padding:14px}.w.span2{grid-column:span 1}}
@@ -5500,7 +5643,8 @@ function e(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return 
 function render(){
   var g=document.getElementById('grid'),h='';
   DATA.widgets.forEach(function(w,i){
-    var s=w.series,val=s&&s.val!=null?f(s.val,w.digits==null?(s.digits||0):w.digits):'—';
+    var s=w.series,off=s&&s.reachable===false;
+    var val=off?'--':(s&&s.val!=null?f(s.val,w.digits==null?(s.digits||0):w.digits):'—');
     var unit=w.unit||(s?s.unit:'')||'',body='';
     if(w.t==='value')body='<div class="pg-val">'+val+'<small>'+e(unit)+'</small></div>';
     else if(w.t==='text')body='<div class="pg-text">'+e(w.text||'')+'</div>';
@@ -5513,7 +5657,12 @@ function render(){
       body='<div class="pg-gauge"><svg viewBox="0 0 110 100"><path d="M15 82 A44 44 0 1 1 95 82" fill="none" stroke="#26324a" stroke-width="9" stroke-linecap="round"/>'+
         '<path d="M15 82 A44 44 0 1 1 95 82" fill="none" stroke="'+gcol+'" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(207.3*pct).toFixed(1)+' 999"/>'+
         '<text x="55" y="66" text-anchor="middle">'+val+'</text><text x="55" y="82" text-anchor="middle" class="gu">'+e(unit)+'</text></svg><div class="grange">'+e(s?s.min:'—')+' ~ '+e(s?s.max:'—')+'</div></div>';
-    } else if(w.t==='chart')body='<canvas class="pg-chart" data-i="'+i+'"></canvas><div class="pg-cap">'+e(s?s.mode:'未绑定数据源')+'</div>';
+    } else if(w.t==='chart')body='<canvas class="pg-chart" data-i="'+i+'"></canvas><div class="pg-cap">'+e(s&&s.reachable===false?'未连通 · 无数据':(s?s.mode:'未绑定数据源'))+'</div>';
+    else if(w.t==='button'||w.t==='setter'){
+      var wOff=s&&s.reachable===false;
+      body='<div class="pg-btn-wrap"><button class="pg-wbtn'+(wOff?' off':'')+'" onclick="alert(\'这是静态导出页，只做展示；写入请在仿真器里操作。\')">'+e(w.title||(w.t==='setter'?'写入':'执行'))+'</button>'+
+        '<div class="pg-cap">写入 '+(w.value==null?(w.t==='setter'?0:1):w.value)+(wOff?' · 未连通':'')+'</div></div>';
+    }
     h+='<section class="w '+(Number(w.span)===2?'span2':'')+' '+w.t+'"><h3>'+e(w.title||'')+'</h3>'+body+'</section>';
   });
   g.innerHTML=h;draw();
@@ -5550,7 +5699,7 @@ window.addEventListener('resize',draw);
 `;
 function exportPageHTML() {
   const p = pageEdit.page;
-  const ss = seriesList();
+  const ss = seriesList(byId(pageEdit.devId));
   const widgets = p.widgets.map(w => Object.assign({}, w, {
     series: w.src ? (ss.find(s => s.id === w.src) || null) : null
   }));
@@ -5890,7 +6039,10 @@ function runRules(topic, payload, b) {
       } else if (rule.action === 'coil') {
         /* 只按规则里指定的设备执行：不再回退到"第一台带线圈的从站"，避免删设备后误动作 */
         const target = byId(rule.dev);
-        if (target && target.coils) {
+        if (target && target.coils && !canControl(b, target)) {
+          logRule(r, 'RULE 命中但执行器不可达', fields,
+            '规则引擎与 ' + target.name + ' 之间没有链路：需要经主站 / PLC / 网关接到 485 总线，或直连同一网段。', 'err');
+        } else if (target && target.coils) {
           target.coils[rule.coil] = rule.value === 0 ? 0 : 1;
           fields[2].desc = target.name + ' 线圈 ' + rule.coil + ' = ' + target.coils[rule.coil];
           logRule(r, 'RULE 命中 → ' + fields[2].desc, fields, '规则联动执行器。', 'ok');
@@ -5898,7 +6050,10 @@ function runRules(topic, payload, b) {
         } else logRule(r, 'RULE 命中但执行器不存在', fields, '规则里的设备已被删除或改名，请重新指定。', 'err');
       } else if (rule.action === 'ao') {
         const target = byId(rule.dev);
-        if (target && DEFS[target.type].ao) {
+        if (target && DEFS[target.type].ao && !canControl(b, target)) {
+          logRule(r, 'RULE 命中但执行器不可达', fields,
+            '规则引擎与 ' + target.name + ' 之间没有链路，AO 指令发不出去。', 'err');
+        } else if (target && DEFS[target.type].ao) {
           target.regs[40001] = Math.max(0, Math.min(100, Number(rule.value) || 0));
           updateAnalogChannels(false); refreshCardsSoft(); drawWires();
           fields[2].desc = target.name + ' AO1 = ' + target.regs[40001] + '%';
@@ -6042,7 +6197,26 @@ function handleMQTTCmd(cmd, a, d) {
 }
 
 /* ---------------- 图表数据源：订阅到的 Topic ---------------- */
-function topicSeries() {
+/* 主题是否被订阅过滤器匹配（支持 + 单层与 # 多层） */
+function topicMatch(filter, topic) {
+  if (!filter) return false;
+  if (filter === topic) return true;
+  const f = String(filter).split('/'), t = String(topic).split('/');
+  for (let i = 0; i < f.length; i++) {
+    if (f[i] === '#') return true;
+    if (i >= t.length) return false;
+    if (f[i] !== '+' && f[i] !== t[i]) return false;
+  }
+  return f.length === t.length;
+}
+/* consumer 订阅了某主题吗（没有 consumer 时不做限制，供内部图表使用） */
+function consumerSubscribed(consumer, topic) {
+  if (!consumer) return true;
+  const cs = consumer.state && consumer.state.mqtt;
+  if (!cs || !cs.connected) return false;
+  return (cs.subs || []).some(x => topicMatch(x.topic, topic));
+}
+function topicSeries(consumer) {
   const out = [];
   for (const d of S.devices) {
     const ts = d.state && d.state.topics;
@@ -6064,7 +6238,8 @@ function topicSeries() {
         min: (range && range.min) != null ? range.min : min,
         max: (range && range.max) != null ? range.max : max,
         digits: (range && range.digits) != null ? range.digits : Math.abs(c.val) >= 100 ? 0 : 1,
-        val: c.val, hist: c.hist, mode: 'MQTT QoS' + (c.qos || 0), status: true
+        val: c.val, hist: c.hist, mode: 'MQTT QoS' + (c.qos || 0), status: true,
+        srcDev: d, topicVar: true, topic: t, reachable: consumerSubscribed(consumer, t)
       });
     });
   }
@@ -7654,7 +7829,7 @@ function updateLabTag() {
 
 /* ---------------- 持久化 ---------------- */
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.4.4'];
+  const lines = ['@project NE_IOTSIM v1.4.5'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(d.cfg), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -7662,7 +7837,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.4.4', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.4.5', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' ? undefined : v)));
   return lines.join('\n');
@@ -7738,10 +7913,18 @@ function showHelp() {
     'MQTT 改 Topic / 上报周期 / QoS；规则、网关映射、OPC 节点、CoAP 资源、BACnet 对象都能直接增删行。' +
     '抽屉非模态，画布仍可交互；顶部读数条显示当前值与最近报文；「—」最小化只留读数条，Esc 或 × 关闭。' +
     '工作台只做全局用途：设备控制台（可多开、× 关闭单个）、报文监视器、数据看板、全局设置。</p></div>' +
-    '<div class="kv"><b>变量表与可视化终端</b><p>主站 / PLC 的配置抽屉里有「变量映射表」：填 变量名 / 设备ID或名称 / 寄存器 / 比例 / 上下限，' +
-    '例如 <code>炉温 / TH-01 / 40001 / 0.1 / 0~60</code>。仿真跑起来后，这些变量会出现在数据看板与页面编辑器的数据源里。' +
-    '双击「可视化终端」打开组态编辑：左侧「设备与变量」按设备列出全部可绑定变量，点一下就加入画面，再给组件绑定；' +
-    '组件可拖动排序，改完可导出独立 HTML。双击「Web 看板」则是只读监控：布局固定、组件不可拖动、不提供导出，适合大屏展示。</p></div>' +
+    '<div class="kv"><b>变量要自己建（重要）</b><p>画面里能绑定的数据源<b>只有手动建立的变量</b>，设备通道不会自动出现——和真实组态软件一样。' +
+    '做法：双击「Modbus 主站」或「PLC」，配置抽屉 →「变量映射表」→ 添加一行：变量名 / 设备ID或名称 / 寄存器 / 比例 / 上下限，' +
+    '例如 <code>炉温 / TH-01 / 40001 / 0.1 / 0~60</code>。保存后变量才会出现在数据看板与页面编辑器的数据源里。' +
+    '（MQTT 实验例外：已订阅的主题本身就是数据源。）</p></div>' +
+    '<div class="kv"><b>数据源必须真的连得上</b><p>画面取值按真实链路判断：' +
+    '<b>可视化终端 / 看板 → 采集设备（主站 / PLC / 网关）→ 从站</b>，两段都通才读得到。' +
+    '没接线时数值显示 <code>--</code> 并标注「未连通」，写变量按钮也会置灰；把终端接到交换机、主站接到同一网段后立即恢复。' +
+    '这样学生必须先接线再谈数据，不能凭空取值。</p></div>' +
+    '<div class="kv"><b>可视化终端 / Web 看板</b><p>双击打开组态编辑：左侧「设备与变量」列出已建立的变量，点一下加入画面，再给组件绑定。' +
+    '组件有数值卡 / 仪表盘 / 实时曲线 / 状态灯 / <b>按钮（写变量）</b> / <b>设置值（写变量）</b> / 文字。' +
+    '按钮点击即按「写入值」写寄存器或线圈（自动按比例换算），设置值组件运行时可输入。' +
+    '终端可拖动排序、导出独立 HTML；Web 看板是只读固定布局，不可拖动、不提供导出。</p></div>' +
     '<div class="kv"><b>读数不对怎么查</b><p>选中设备按 <code>diag</code>（或控制台输入）会打印：接线是否完整、信号回路是否闭合、异常原因、寄存器与线圈当前值、轮询任务、最近一条报文。' +
     '常见原因：4–20mA 回路少了 AI- 回 GND、模块 PWR/GND 没接、主站轮询的从站地址与设备地址不一致、读了一个没有数据的寄存器地址。</p></div>' +
     '<div class="kv"><b>Modbus TCP 的地址怎么定位</b><p>TCP 从站的定位是三样：<b>IP + 端口 + 单元 ID</b>。' +
@@ -7778,7 +7961,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.4 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.5 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -7930,7 +8113,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.4.4</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.4.5</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
