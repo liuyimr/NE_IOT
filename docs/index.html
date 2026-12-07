@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.4.6 (供电与多站总线修复版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.4.7 (多主站设备连接版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -1877,6 +1877,28 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
 .pg-chip.off::after{content:' 未连通';font-size:9px;color:#e3b341}
 .pg-src-empty b{color:var(--cy)}
 
+/* ---- 组态：设备连接列表 ---- */
+.pg-dev-list{display:flex;flex-direction:column;gap:5px;margin-bottom:8px}
+.pg-dev-row{
+  display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:6px 8px;border-radius:5px;
+  background:var(--bg3);border:1px solid var(--line);font-size:11px;
+}
+.pg-dev-row .di{flex:1 0 100%;order:3;margin-top:1px;font-size:9.5px}
+.pg-dev-row.off{opacity:.85}
+.pg-dev-row .dn{color:var(--tx);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:78px}
+.pg-dev-row .di{font:9.5px var(--mono);color:var(--tx3);white-space:nowrap}
+.pg-dev-row .ds{font-size:9.5px;white-space:nowrap}
+.pg-dev-row .ds.ok{color:#3fb950}
+.pg-dev-row .ds.bad{color:#e3b341}
+.pg-dev-row .dx{
+  width:17px;height:17px;line-height:1;border-radius:4px;border:1px solid var(--line);
+  background:transparent;color:var(--tx3);cursor:pointer;flex:0 0 auto;font-size:12px;
+}
+.pg-dev-row .dx:hover{border-color:var(--rd);color:var(--rd)}
+.pg-dev-add{display:flex;gap:5px;margin-bottom:10px}
+.pg-dev-add select{flex:1 1 auto;min-width:0}
+.pg-src-dev summary .ip{font:9.5px var(--mono);color:var(--cy);margin-left:auto;margin-right:6px}
+
 </style>
 </head>
 <body>
@@ -3072,7 +3094,7 @@ function seriesList(consumer) {
       const nMin = Number(v.min), nMax = Number(v.max);
       out.push({
         id: d.id + ':var' + uid, devId: d.id,
-        name: label + (d.type === 'plc' ? ' · ' + d.name : ''),
+        name: label + ' · ' + d.name,   /* 多台主站/PLC 时靠后缀区分同名变量 */
         unit: v.unit || '',
         min: Number.isFinite(nMin) ? nMin : 0,
         max: Number.isFinite(nMax) && nMax > (Number.isFinite(nMin) ? nMin : 0) ? nMax : 100,
@@ -5292,10 +5314,36 @@ function writeVar(consumer, srcId, value, wkind) {
   return { ok: true, dev, raw };
 }
 function pageOf(d) {
-  if (!d.cfg.page) d.cfg.page = { title: '监控页面', widgets: [], sources: [] };
+  if (!d.cfg.page) d.cfg.page = { title: '监控页面', widgets: [], sources: [], devices: [] };
   if (!Array.isArray(d.cfg.page.widgets)) d.cfg.page.widgets = [];
   if (!Array.isArray(d.cfg.page.sources)) d.cfg.page.sources = [];
+  /* devices = 这台画面「配置的设备连接」，按 IP 区分；老工程按已有数据源自动补齐一次 */
+  if (!Array.isArray(d.cfg.page.devices)) {
+    const guess = new Set();
+    (d.cfg.page.sources || []).forEach(sid => {
+      const owner = (seriesList().find(x => x.id === sid) || {}).owner;
+      if (owner) guess.add(owner.id);
+    });
+    d.cfg.page.devices = Array.from(guess);
+  }
   return d.cfg.page;
+}
+/* 画面可配置的设备：画布上带 IP / 作为数据采集方的设备 */
+function pageDeviceCandidates(consumer) {
+  return S.devices.filter(d => {
+    if (consumer && d.id === consumer.id) return false;
+    const def = DEFS[d.type];
+    if (!def) return false;
+    /* 采集方：主站 / PLC / 网关 / Broker / OPC 服务器等，用 IP 区分 */
+    return !!(d.cfg && d.cfg.ip) || ['master', 'both', 'broker'].includes(def.role);
+  });
+}
+function devNetLabel(d) {
+  if (!d) return '';
+  const ip = d.cfg && d.cfg.ip;
+  if (ip) return ip + (d.cfg.port ? ':' + d.cfg.port : '');
+  const a = d.cfg && d.cfg.addr;
+  return a ? '从站 ' + a : '';
 }
 /* 数据源只列「手动建立的项目变量」：训练学生像真实组态软件那样先建变量表，
    设备原始通道不会自动出现。可达性按当前画面所在设备判断。 */
@@ -5303,13 +5351,43 @@ function pgVarList(consumer) {
   /* 可绑定的数据源：手动建立的项目变量 + 已订阅的 MQTT 主题（订阅本身就是显式动作） */
   return seriesList(consumer).filter(s => s.varDef || s.topicVar);
 }
+/* 设备连接：画面按 IP 认识哪些设备；变量只从已配置的设备里选 */
+function pgDevicesHTML(d, p) {
+  const list = (p.devices || []).map(id => byId(id)).filter(Boolean);
+  const cands = pageDeviceCandidates(d).filter(x => !(p.devices || []).includes(x.id));
+  let h = '<div class="pg-dev-list">';
+  if (!list.length) {
+    h += '<div class="pg-src-empty">还没有配置设备连接。<br>从下面选一台设备添加，画面才能读到它的变量。</div>';
+  } else {
+    h += list.map(dev => {
+      const ok = canReach(d, dev);
+      return '<div class="pg-dev-row' + (ok ? '' : ' off') + '">' +
+        '<span class="dn">' + esc(dev.name) + '</span>' +
+        '<span class="di">' + esc(devNetLabel(dev) || '—') + '</span>' +
+        '<span class="ds ' + (ok ? 'ok' : 'bad') + '">' + (ok ? '已连通' : '未连通') + '</span>' +
+        '<button class="dx" data-devdel="' + esc(dev.id) + '" title="移除这台设备">×</button></div>';
+    }).join('');
+  }
+  h += '</div>';
+  if (cands.length) {
+    h += '<div class="pg-dev-add"><select id="pgDevPick">' +
+      '<option value="">添加设备连接…</option>' +
+      cands.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name) +
+        (devNetLabel(x) ? '  ' + esc(devNetLabel(x)) : '') + '</option>').join('') +
+      '</select><button class="btn sm" id="pgDevAdd">添加</button></div>';
+  }
+  return h;
+}
 function pgSourcesHTML(d, p) {
-  const ss = pgVarList(d);
+  const allowed = new Set(p.devices || []);
+  const ss = pgVarList(d).filter(s => allowed.has(s.owner ? s.owner.id : s.devId));
   const added = new Set(p.sources || []);
+  if (!(p.devices || []).length) {
+    return '<div class="pg-src-empty">先在上面<b>添加设备连接</b>，再从这里选变量。</div>';
+  }
   if (!ss.length) {
-    return '<div class="pg-src-empty">还没有可绑定的变量。<br><br>' +
-      '先在「Modbus 主站」或「PLC」的配置抽屉里打开<b>变量映射表</b>，' +
-      '添加一行：变量名 + 从站 + 寄存器（如 40001），保存后回到这里。</div>';
+    return '<div class="pg-src-empty">已配置的设备还没有建立变量。<br><br>' +
+      '到设备上打开<b>变量映射表</b>，添加一行：变量名 + 从站 + 寄存器（如 40001），保存后回到这里。</div>';
   }
   const groups = new Map();
   ss.forEach(s => {
@@ -5321,7 +5399,9 @@ function pgSourcesHTML(d, p) {
   groups.forEach((list, devId) => {
     const dev = byId(devId);
     h += '<details class="pg-src-dev" open>' +
-      '<summary><b>' + esc(dev ? dev.name : devId) + '</b><i>' + list.length + ' 个变量</i></summary>' +
+      '<summary><b>' + esc(dev ? dev.name : devId) + '</b>' +
+      (dev && devNetLabel(dev) ? '<i class="ip">' + esc(devNetLabel(dev)) + '</i>' : '') +
+      '<i>' + list.length + ' 个变量</i></summary>' +
       '<div class="pg-src-chips">' + list.map(s =>
         '<button class="pg-chip' + (added.has(s.id) ? ' on' : '') + (s.reachable ? '' : ' off') +
         '" data-src="' + esc(s.id) + '" title="' +
@@ -5557,10 +5637,11 @@ function renderPageEditor() {
     '<button class="btn sm" id="pgClose">关闭</button></div>' +
     '<div class="mb pe-body"><div class="pe-title"><label>页面标题<input id="pgTitle" value="' + esc(p.title || '') + '"></label>' +
     '<span class="hint">' + (isHMI
-      ? '数据源来自传感器 / AI 通道 / 主站与 PLC 变量；可拖组件排序，导出独立画面'
+      ? '先添加设备连接（按 IP 区分），再从设备里选变量；可拖组件排序，导出独立画面'
       : '只读看板：绑定传感器 / 变量展示实时数据，供浏览器查看') + '</span></div>' +
     '<div class="pe-wrap"><div class="pe-palette">' +
-    (isHMI ? '<h4>设备与变量</h4><div class="pg-src" id="pgSources">' + pgSourcesHTML(d, p) + '</div>' : '') +
+    '<h4>设备连接（按 IP 区分）</h4><div id="pgDevices">' + pgDevicesHTML(d, p) + '</div>' +
+    '<h4>变量</h4><div class="pg-src" id="pgSources">' + pgSourcesHTML(d, p) + '</div>' +
     '<h4>添加组件</h4>' +
     PG_TYPES.map(t => '<button class="pg-add" data-t="' + t.t + '"><i>+</i>' + esc(t.n) + '</button>').join('') +
     '<div class="pg-help">' + (isHMI
@@ -5571,6 +5652,28 @@ function renderPageEditor() {
   const modal = document.getElementById('modal');
   modal.classList.toggle('previewing', !!pageEdit.preview);
   document.getElementById('pgTitle').oninput = e => p.title = e.target.value;
+  /* 设备连接：添加 / 移除（画面按 IP 认识设备） */
+  const devAdd = document.getElementById('pgDevAdd');
+  if (devAdd) devAdd.onclick = () => {
+    const sel = document.getElementById('pgDevPick');
+    const id = sel ? sel.value : '';
+    if (!id) return toast('先选一台设备');
+    p.devices = p.devices || [];
+    if (!p.devices.includes(id)) p.devices.push(id);
+    save(); renderPageEditor();
+    toast('已添加 ' + (byId(id) || {}).name);
+  };
+  document.querySelectorAll('[data-devdel]').forEach(b => {
+    b.onclick = () => {
+      const id = b.dataset.devdel;
+      p.devices = (p.devices || []).filter(x => x !== id);
+      /* 同时移掉该设备变量在画面里的数据源，避免留下读不到的空绑 */
+      const ids = new Set(seriesList(d).filter(x => x.owner && x.owner.id === id).map(x => x.id));
+      p.sources = (p.sources || []).filter(x => !ids.has(x));
+      save(); renderPageEditor();
+      toast('已移除设备连接');
+    };
+  });
   document.getElementById('pgClose').onclick = closeModal;
   document.getElementById('pgSave').onclick = () => {
     d.cfg.page = clone(p); save(); toast('页面已保存到 ' + d.name);
@@ -7896,7 +7999,7 @@ function updateLabTag() {
 
 /* ---------------- 持久化 ---------------- */
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.4.6'];
+  const lines = ['@project NE_IOTSIM v1.4.7'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(d.cfg), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -7904,7 +8007,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.4.6', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.4.7', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' ? undefined : v)));
   return lines.join('\n');
@@ -7984,6 +8087,10 @@ function showHelp() {
     '做法：双击「Modbus 主站」或「PLC」，配置抽屉 →「变量映射表」→ 添加一行：变量名 / 设备ID或名称 / 寄存器 / 比例 / 上下限，' +
     '例如 <code>炉温 / TH-01 / 40001 / 0.1 / 0~60</code>。保存后变量才会出现在数据看板与页面编辑器的数据源里。' +
     '（MQTT 实验例外：已订阅的主题本身就是数据源。）</p></div>' +
+    '<div class="kv"><b>画面要按 IP 添加设备</b><p>可视化终端 / 看板的左侧先有「<b>设备连接</b>」：从下拉里选一台设备加进去，' +
+    '每行显示它的 <b>IP:端口</b> 与连通状态。<b>多台主站 / PLC 靠 IP 区分</b>，变量名也会带上所属设备（如 温度 · M-1、温度 · M-2），不会混。' +
+    '没配置设备连接时变量列表是空的——这是刻意设计：真实组态也是先建连接、再选变量。移除设备会同时清掉它在本画面的数据源。' +
+    '接入交换机后状态变「已连通」，数值立刻恢复；断线则显示「未连通」。</p></div>' +
     '<div class="kv"><b>数据源必须真的连得上</b><p>画面取值按真实链路判断：' +
     '<b>可视化终端 / 看板 → 采集设备（主站 / PLC / 网关）→ 从站</b>，两段都通才读得到。' +
     '没接线时数值显示 <code>--</code> 并标注「未连通」，写变量按钮也会置灰；把终端接到交换机、主站接到同一网段后立即恢复。' +
@@ -8033,7 +8140,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.6 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.7 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8185,7 +8292,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.4.6</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.4.7</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
