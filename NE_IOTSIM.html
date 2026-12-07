@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.4.7 (多主站设备连接版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.4.8 (仿真稳定性与接线容量版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -2473,8 +2473,18 @@ const COMPAT = {
   /* 开关量：干接点输出 ↔ DI 输入；也允许直接驱动指示灯（dry ↔ dry） */
   dry: ['di', 'dry'], di: ['dry'], drycom: ['drycom']
 };
-/* 每个端子最多接几根线：电源与公共地可以带多台设备，485 允许进/出两根，以太网口一般单线 */
-const MULTI_PORT = { rs485: 2, eth: 1, gnd: 8, ainneg: 1, aoutneg: 1, p24: 8, lora: 1, nb: 1, drycom: 4 };
+/* 每个端子最多接几根线（数量，不是布尔）：电源与公共地可带多台，485 允许进/出，以太网口单线 */
+const MULTI_PORT = { rs485: 2, eth: 1, gnd: 8, ainneg: 8, aoutneg: 8, p24: 8, lora: 1, nb: 1, drycom: 4 };
+/* 某端口已接几根线 / 是否已满 */
+function portWireCount(devId, port) {
+  return S.wires.filter(w =>
+    (w.a.d === devId && w.a.p === port) || (w.b.d === devId && w.b.p === port)).length;
+}
+function portFull(devId, port, extra) {
+  const t = portType(byId(devId), port);
+  const cap = MULTI_PORT[t] == null ? 1 : MULTI_PORT[t];
+  return portWireCount(devId, port) + (extra ? 1 : 0) > cap;
+}
 const WIRE_COL = {
   rs485: '#d29922', eth: '#3fb950',
   p24: '#f85149', pin: '#f85149', gnd: '#8b949e', ainneg: '#8b949e', aoutneg: '#8b949e',
@@ -3713,8 +3723,10 @@ stage.addEventListener('pointerdown', e => {
       pendingWire = null; renderAll(); return;
     }
     for (const p of [pendingWire, hit]) {
-      if (!MULTI_PORT[portType(byId(p.d), p.p)] && otherEnd(p.d, p.p)) {
-        toast('端口 ' + p.p + ' 已被占用，请先删除原来的连线');
+      if (portFull(p.d, p.p, true)) {
+        const pt = portType(byId(p.d), p.p);
+        const cap = MULTI_PORT[pt] == null ? 1 : MULTI_PORT[pt];
+        toast(byId(p.d).name + ' 的 ' + p.p + ' 口最多接 ' + cap + ' 根线，已满 —— 换一个端口，或先删掉原来的连线');
         pendingWire = null; renderAll(); return;
       }
     }
@@ -3853,10 +3865,11 @@ stage.addEventListener('pointerup', e => {
       const w = S.wires.find(x => x.id === wd.id);
       if (hit && w) {
         const okType = compatible(portType(byId(wd.fixed.d), wd.fixed.p), portType(byId(hit.d), hit.p));
-        const occupied = !MULTI_PORT[portType(byId(hit.d), hit.p)] && otherEnd(hit.d, hit.p) &&
-          !(otherEnd(hit.d, hit.p).d === wd.fixed.d && otherEnd(hit.d, hit.p).p === wd.fixed.p);
+        const sameEnd = portWireCount(hit.d, hit.p) === 1 && otherEnd(hit.d, hit.p) &&
+          otherEnd(hit.d, hit.p).d === wd.fixed.d && otherEnd(hit.d, hit.p).p === wd.fixed.p;
+        const occupied = !sameEnd && portFull(hit.d, hit.p, false);
         if (!okType) toast('端口不匹配，无法改接到这里');
-        else if (occupied) toast('目标端口已被占用，请先删除原来的连线');
+        else if (occupied) toast(byId(hit.d).name + ' 的 ' + hit.p + ' 口已满，无法改接到这里');
         else {
           w[wd.moveEnd] = { d: hit.d, p: hit.p };
           selWire = w.id; updateAnalogChannels(false); renderAll(); save();
@@ -4562,6 +4575,11 @@ if (conTabsEl) conTabsEl.addEventListener('click', e => {
 
 /* ---------------- 报文监视器 ---------------- */
 let pktFilter = 'all', pktShown = 0, pktShownFilter = '';
+const FILTER_NAME = {
+  all: '全部协议', rtu: '仅 Modbus RTU', tcp: '仅 Modbus TCP', mqtt: '仅 MQTT', rule: '仅规则事件',
+  opcua: '仅 OPC UA', lora: '仅 LoRaWAN', coap: '仅 CoAP', bacnet: '仅 BACnet', nbiot: '仅 NB-IoT',
+  inj: '仅手工注入', dev: '仅当前设备收发', err: '仅错误帧'
+};
 function pktFiltered() {
   let ps = S.packets;
   if (pktFilter === 'rtu' || pktFilter === 'tcp') ps = ps.filter(p => p.medium === pktFilter);
@@ -4600,8 +4618,20 @@ function renderPackets() {
   const list = document.getElementById('pktList');
   if (!list) return;
   const ps = pktFiltered();
-  list.innerHTML = ps.length ? ps.slice().reverse().map(pktRow).join('')
-    : '<div class="wk-empty">还没有报文。<br>Modbus：用 <b>poll</b> / <b>read</b>；MQTT：先 <b>connect</b> 再 <b>pub</b> / <b>sub</b>。</div>';
+  if (ps.length) {
+    list.innerHTML = ps.slice().reverse().map(pktRow).join('');
+  } else if (S.packets.length) {
+    /* 有报文但被过滤掉了：直接点明，否则看起来像"仿真没工作" */
+    list.innerHTML = '<div class="wk-empty">当前过滤「<b>' + esc(FILTER_NAME[pktFilter] || pktFilter) + '</b>」下没有报文，但总共已收到 <b>' +
+      S.packets.length + '</b> 条。<br>' +
+      (pktFilter === 'dev' && !S.activeDev ? '「仅当前设备收发」需要先在画布上选中一台设备。' : '把过滤切回「全部协议」就能看到。') +
+      '</div>';
+  } else {
+    const polls = S.devices.reduce((n, d) => n + ((d.cfg && d.cfg.polls) ? d.cfg.polls.length : 0), 0);
+    list.innerHTML = '<div class="wk-empty">还没有报文。<br>Modbus：用 <b>poll</b> / <b>read</b>；MQTT：先 <b>connect</b> 再 <b>pub</b> / <b>sub</b>。' +
+      (polls ? '<br><br>已有 <b>' + polls + '</b> 条轮询任务，但还没发出请求 —— 检查仿真是否在「运行」（左上角时钟在走）。' : '') +
+      '</div>';
+  }
   pktShown = ps.length; pktShownFilter = pktFilter;
 }
 /* 仿真运行时只追加新行，不整表重建 —— 否则用户点一行还没按下就被换掉了 */
@@ -4720,9 +4750,12 @@ function syncClock() {
   refreshCardsSoft();
 }
 function loop(ts) {
+  /* 先续下一帧：tickSim 里万一抛异常，仿真也不能就此永久停摆 */
+  rafId = requestAnimationFrame(loop);
   if (!lastTs) lastTs = ts;
   const dt = Math.min(120, ts - lastTs); lastTs = ts;
-  if (S.sim.running) {
+  if (!S.sim.running) return;
+  try {
     tickSim(dt);
     document.getElementById('clkTime').textContent = clock(S.sim.t);
     if (wkMode === 'packets') updatePacketsLive();
@@ -4734,8 +4767,10 @@ function loop(ts) {
           : (s.val != null && isFinite(s.val) ? Number(s.val).toFixed(s.digits) : '--');
       });
     }
+  } catch (e) {
+    /* 单帧出错只记一次，避免刷屏；仿真继续跑 */
+    if (!loop.__errNoted) { loop.__errNoted = true; console.error('[sim]', e); }
   }
-  rafId = requestAnimationFrame(loop);
 }
 
 /* =========================================================================
@@ -5364,7 +5399,9 @@ function pgDevicesHTML(d, p) {
       return '<div class="pg-dev-row' + (ok ? '' : ' off') + '">' +
         '<span class="dn">' + esc(dev.name) + '</span>' +
         '<span class="di">' + esc(devNetLabel(dev) || '—') + '</span>' +
-        '<span class="ds ' + (ok ? 'ok' : 'bad') + '">' + (ok ? '已连通' : '未连通') + '</span>' +
+        '<span class="ds ' + (ok ? 'ok' : 'bad') + '" title="' +
+          (ok ? '画面与这台设备之间有可用链路' : '画面与 ' + esc(dev.name) + ' 之间没有链路：把两者接到同一台交换机（各占一个端口），或直接连到它的网口') +
+        '">' + (ok ? '已连通' : '未连通') + '</span>' +
         '<button class="dx" data-devdel="' + esc(dev.id) + '" title="移除这台设备">×</button></div>';
     }).join('');
   }
@@ -7999,7 +8036,7 @@ function updateLabTag() {
 
 /* ---------------- 持久化 ---------------- */
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.4.7'];
+  const lines = ['@project NE_IOTSIM v1.4.8'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(d.cfg), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -8007,7 +8044,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.4.7', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.4.8', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' ? undefined : v)));
   return lines.join('\n');
@@ -8140,7 +8177,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.7 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.8 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8292,7 +8329,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.4.7</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.4.8</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
