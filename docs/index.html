@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.4.8 (仿真稳定性与接线容量版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.4.9 (多主站同址从站与运行态隔离版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -2412,7 +2412,15 @@ const STORE_KEY = 'ne-iotsim-project-v1';
 const MAX_PKTS = 600;
 const MAX_SAMPLES = 420;
 
-function uid(p) { return (p || 'd') + (S.nextId++); }
+function uid(p) {
+  /* 保证全局唯一：早期版本出现过同一个 ID 被两根线复用，导致删一根全没、改接改错 */
+  const pre = p || 'd';
+  let id;
+  do { id = pre + (S.nextId++); }
+  while (S.devices.some(x => x.id === id) || S.wires.some(w => w.id === id) ||
+         S.notes.some(n => n.id === id) || S.packets.some(k => k.id === id));
+  return id;
+}
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function byId(id) { return S.devices.find(d => d.id === id); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
@@ -3134,9 +3142,18 @@ function resolveVarSource(owner, v) {
     return d ? { dev: d } : { err: '设备ID无效' };
   }
   if (v.slave != null && v.slave !== '') {
-    const d = S.devices.find(x => Number((x.cfg || {}).addr) === Number(v.slave) &&
-      DEFS[x.type].role !== 'master' && DEFS[x.type].role !== 'opcclient');
-    return d ? { dev: d } : { err: '找不到从站 ' + v.slave };
+    /* 地址只在"这台采集设备自己的 485 总线"上有意义：
+       两台主站各自挂 addr=1 的从站是完全合法的，不能全局按地址抓第一台 */
+    let pool = [];
+    if (owner && DEFS[owner.type] && (DEFS[owner.type].ports || []).some(p => p.t === 'rs485')) {
+      pool = segment(owner, 'A', 'rs485').filter(x => ['slave', 'both'].includes(DEFS[x.type].role));
+    }
+    let d = pool.find(x => Number((x.cfg || {}).addr) === Number(v.slave));
+    if (!d) {
+      d = S.devices.find(x => Number((x.cfg || {}).addr) === Number(v.slave) &&
+        !['master', 'opcclient'].includes(DEFS[x.type].role));
+    }
+    return d ? { dev: d } : { err: '本机 485 总线上找不到从站 ' + v.slave };
   }
   return { err: '未指定设备' };
 }
@@ -8035,18 +8052,29 @@ function updateLabTag() {
 }
 
 /* ---------------- 持久化 ---------------- */
+/* 运行态字段不进工程：轮询的 last 是本次仿真累积时间，
+   写进去再导入会让"现在时间 - 上次时间"变成负数，轮询永远不触发 */
+function stripRuntime(cfg) {
+  if (!cfg || typeof cfg !== 'object') return cfg;
+  const out = JSON.parse(JSON.stringify(cfg));
+  if (Array.isArray(out.polls)) out.polls = out.polls.map(p => {
+    const q = Object.assign({}, p); delete q.last; return q;
+  });
+  return out;
+}
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.4.8'];
+  const lines = ['@project NE_IOTSIM v1.4.9'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
-    JSON.stringify(d.cfg), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
+    JSON.stringify(stripRuntime(d.cfg)), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
   for (const n of S.notes) lines.push(['N', n.id, n.x, n.y, n.text].join('|'));
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.4.8', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.4.9', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
-  }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' ? undefined : v)));
+  }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last'
+    ? undefined : v)));
   return lines.join('\n');
 }
 function parseProject(text) {
@@ -8059,7 +8087,19 @@ function parseProject(text) {
   const unknown = obj.devices.length - known.length;
   S.devices = known.map(d => Object.assign({ id: uid('d'), x: 100, y: 100, cfg: {}, regs: {}, coils: {}, state: {}, history: [] }, d));
   if (unknown) toast(unknown + ' 台未知型号设备已跳过');
-  S.wires = (obj.wires || []).filter(w => w.a && w.b && byId(w.a.d) && byId(w.b.d));
+  /* 老工程里 last 可能是上一次运行的大数值，导入后必须归零，否则轮询不触发 */
+  S.devices.forEach(d => {
+    (d.cfg && d.cfg.polls || []).forEach(p => { p.last = 0; });
+  });
+  const seenWire = new Set();
+  S.wires = (obj.wires || []).filter(w => {
+    if (!w || !w.a || !w.b || !byId(w.a.d) || !byId(w.b.d)) return false;
+    /* 修掉历史工程里重复的连线 ID：同一 ID 出现两次会让删除/改接只作用到一根 */
+    let id = w.id || uid('w');
+    while (seenWire.has(id)) id = uid('w');
+    seenWire.add(id); w.id = id;
+    return true;
+  });
   S.notes = obj.notes || [];
   S.view = obj.view || { x: 0, y: 0, k: 1 };
   S.lab = obj.lab || ''; S.labName = obj.labName || '';
@@ -8177,7 +8217,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.8 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.9 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8329,7 +8369,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.4.8</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.4.9</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
