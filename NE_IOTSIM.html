@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.4.9 (多主站同址从站与运行态隔离版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.5.0 (组态编辑与看板刷新修正版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -190,7 +190,7 @@
   @media (hover:hover) and (pointer:fine){ .note:hover{border-color:var(--line)} }
   .note.sel{border-color:var(--cy);background:rgba(47,129,247,.10)}
   .note.blank{color:var(--tx3);font-style:italic}
-  .note.editing{padding:0;border-color:var(--cy);background:var(--bg2);box-shadow:0 4px 16px rgba(0,0,0,.45)}
+  .note.editing{user-select:text;cursor:text;padding:0;border-color:var(--cy);background:var(--bg2);box-shadow:0 4px 16px rgba(0,0,0,.45)}
   .note-input{
     display:block;min-width:90px;padding:1px 6px;border:0;outline:0;background:transparent;
     color:var(--tx);font:inherit;line-height:1.55;resize:none;overflow:hidden;white-space:pre-wrap;
@@ -1442,10 +1442,11 @@ html[data-theme="light"] .pkt.rel{background:rgba(47,129,247,.07)}
 
 /* 数据看板 */
 .dash-wrap{flex:1;min-height:0;display:flex;overflow:hidden}
-.dash-charts{flex:1;min-width:0;display:flex;flex-direction:column;padding:10px 12px;gap:10px;overflow:hidden}
+.dash-charts{flex:1;min-width:0;display:flex;flex-direction:column;padding:10px 12px;gap:10px;overflow-y:auto;overflow-x:hidden}
 .dash-card{
   background:var(--bg2);border:1px solid var(--line);border-radius:8px;
-  padding:8px 10px;flex:1;min-height:90px;display:flex;flex-direction:column;
+  /* 固定高度，通道多时整体滚动，每个卡片都保住可读的图表区域 */
+  padding:8px 10px;flex:0 0 auto;height:150px;display:flex;flex-direction:column;
 }
 .dash-card h4{font-size:11px;color:var(--tx2);font-weight:600;margin-bottom:5px;display:flex;align-items:center;gap:8px}
 .dash-card h4 .v{font-family:var(--mono);font-size:15px;color:var(--kind,var(--cy));font-weight:600}
@@ -1899,6 +1900,10 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
 .pg-dev-add select{flex:1 1 auto;min-width:0}
 .pg-src-dev summary .ip{font:9.5px var(--mono);color:var(--cy);margin-left:auto;margin-right:6px}
 
+/* 备注就地编辑态 */
+.note.editing{outline:1px solid var(--cy);outline-offset:2px;background:var(--bg2);cursor:text;user-select:text;min-width:40px;white-space:pre-wrap;z-index:2}
+.note.blank{color:var(--tx3);font-style:italic}
+
 </style>
 </head>
 <body>
@@ -1965,7 +1970,6 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
     <div class="stage" id="stage">
       <div class="stage-inner" id="stageInner">
         <svg class="wires" id="wires"><defs><marker id="wireArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></marker></defs></svg>
-        <div id="notes"></div>
         <div id="cards"></div>
         <div class="empty" id="empty">
           <svg class="empty-logo" viewBox="0 0 820 232" role="img" aria-label="NewE"><use href="#neweLogo" /></svg>
@@ -1973,6 +1977,7 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
           <p>从「设备库」点选设备加入拓扑，或打开「实训实验」加载现成环境。<br />
              <span class="empty-tip">按住卡片可拖动摆放，拖空白处可平移画布</span></p>
         </div>
+        <div id="notes"></div>
       </div>
       <div class="wire-tip" id="wireTip" hidden></div>
       <div class="zoombar" id="zoomBar">
@@ -2413,13 +2418,21 @@ const MAX_PKTS = 600;
 const MAX_SAMPLES = 420;
 
 function uid(p) {
-  /* 保证全局唯一：早期版本出现过同一个 ID 被两根线复用，导致删一根全没、改接改错 */
+  /* 保证全局唯一：早期版本出现过同一个 ID 被两根线复用，导致删一根全没、改接改错。
+     用 Set 做 O(1) 查重，设备/报文多时也不会拖慢 */
   const pre = p || 'd';
+  if (!S._ids) S._ids = new Set();
   let id;
-  do { id = pre + (S.nextId++); }
-  while (S.devices.some(x => x.id === id) || S.wires.some(w => w.id === id) ||
-         S.notes.some(n => n.id === id) || S.packets.some(k => k.id === id));
+  do { id = pre + (S.nextId++); } while (S._ids.has(id));
+  S._ids.add(id);
   return id;
+}
+/* 导入工程后重建 ID 索引，避免新生成的 ID 与已有对象撞车 */
+function rebuildIdIndex() {
+  S._ids = new Set();
+  (S.devices || []).forEach(d => S._ids.add(d.id));
+  (S.wires || []).forEach(w => S._ids.add(w.id));
+  (S.notes || []).forEach(n => S._ids.add(n.id));
 }
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function byId(id) { return S.devices.find(d => d.id === id); }
@@ -3064,7 +3077,8 @@ function powered(dev) {
 
 /* 展示端能否读到某台设备的数据（MQTT 主题另行判断） */
 function canReach(consumer, srcDev) {
-  if (!consumer || !srcDev) return false;
+  if (!srcDev) return false;
+  if (!consumer) return true;          /* 没有展示端（全局数据看板）不做链路限制 */
   if (consumer.id === srcDev.id) return true;
   return linked(consumer, srcDev);
 }
@@ -3630,6 +3644,11 @@ function drawWires() {
 }
 
 /* ---------- 注释 ---------- */
+/* 空状态只在"既没设备也没文字标签"时出现，否则会盖住刚加的标签 */
+function syncEmptyState() {
+  const el = document.getElementById('empty');
+  if (el) el.style.display = (S.devices.length || S.notes.length) ? 'none' : 'flex';
+}
 function renderNotes() {
   notesEl.innerHTML = '';
   for (const n of S.notes) {
@@ -3640,6 +3659,7 @@ function renderNotes() {
     el.textContent = n.text || '双击输入文字';
     notesEl.appendChild(el);
   }
+  syncEmptyState();
 }
 function applyView() {
   stageInner.style.transform = 'translate(' + S.view.x + 'px,' + S.view.y + 'px) scale(' + S.view.k + ')';
@@ -3653,7 +3673,7 @@ function renderAll() {
 function updateHUD() {
   document.getElementById('hudDev').textContent = S.devices.length;
   document.getElementById('hudWire').textContent = S.wires.length;
-  document.getElementById('empty').style.display = S.devices.length ? 'none' : 'flex';
+  syncEmptyState();
 }
 
 /* ---------- 指针交互：统一状态机 ----------
@@ -3663,6 +3683,7 @@ function updateHUD() {
 const pointers = new Map();          // pointerId -> { x, y, type }
 let gesture = null;                  // { type:'pinch'|'pan'|'card'|'note'|'wire', pid, ... }
 let lastTap = null;                  // 手机双击：{ id, t }
+let notePressTimer = 0;              // 手机长按备注 → 编辑
 
 function resetGesture() {
   gesture = null; drag = null; pan = null; wireDrag = null; pinch = null;
@@ -3757,8 +3778,23 @@ stage.addEventListener('pointerdown', e => {
     e.stopPropagation();
     selNote = noteEl.dataset.id;
     const n = S.notes.find(x => x.id === selNote); if (!n) return;
+    /* 只切选中样式，绝不重建 DOM：一旦重建，双击的第二下就落在新元素上，
+       dblclick 永远不触发 —— 这正是"双击输入文字没反应"的根因 */
+    if (!noteEl.isContentEditable) {
+      notesEl.querySelectorAll('.note').forEach(x => x.classList.toggle('sel', x.dataset.id === selNote));
+    }
     drag = { kind: 'note', id: selNote, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y };
-    gesture = { type: 'note', pid }; renderNotes(); return;
+    gesture = { type: 'note', pid };
+    /* 触摸设备上指针被 stage 捕获，拿不到 dblclick —— 用长按代替 */
+    if (e.pointerType === 'touch' && !noteEl.isContentEditable) {
+      clearTimeout(notePressTimer);
+      notePressTimer = setTimeout(() => {
+        /* 移动超过阈值会在 pointermove 里清掉这个定时器，能走到这里说明是长按不动 */
+        const cur = notesEl.querySelector('.note[data-id="' + selNote + '"]');
+        if (cur && drag && drag.kind === 'note') { drag = null; editNoteInline(cur, n); }
+      }, 550);
+    }
+    return;
   }
   if (cardEl) {
     /* 齿轮与 × 是按钮，绝不 preventDefault —— 否则手机上 click 不触发 */
@@ -3824,6 +3860,7 @@ stage.addEventListener('pointermove', e => {
   }
   if (drag) {
     const dx = (e.clientX - drag.sx) / S.view.k, dy = (e.clientY - drag.sy) / S.view.k;
+    if (Math.hypot(dx, dy) > 6) clearTimeout(notePressTimer);
     if (drag.kind === 'card') {
       const d = byId(drag.id); if (!d) return;
       d.x = Math.round(drag.ox + dx); d.y = Math.round(drag.oy + dy);
@@ -3895,6 +3932,7 @@ stage.addEventListener('pointerup', e => {
       } else drawWires();
     } else { selWire = wd.id; drawWires(); }
   }
+  clearTimeout(notePressTimer);
   if (drag) { save(); drag = null; }
   pan = null; gesture = null;
 });
@@ -3983,12 +4021,41 @@ cardsEl.addEventListener('contextmenu', e => {
 notesEl.addEventListener('dblclick', e => {
   const el = e.target.closest('.note'); if (!el) return;
   const n = S.notes.find(x => x.id === el.dataset.id); if (!n) return;
-  const v = prompt('输入注释文字（可留空删除）', n.text || '');
-  if (v === null) return;
-  if (!v.trim()) S.notes = S.notes.filter(x => x.id !== n.id);
-  else n.text = v.trim();
-  renderNotes(); save();
+  editNoteInline(el, n);
 });
+/* 就地编辑：双击后直接在画布上输入，不用 prompt 弹窗（很多浏览器会静默拦截） */
+function editNoteInline(el, n) {
+  if (el.isContentEditable) return;
+  const PLACEHOLDER = '双击输入文字';
+  const original = n.text || '';
+  el.contentEditable = 'true';
+  el.classList.add('editing');
+  /* 空标签保留占位文字，否则编辑态是一块看不见的空白，用户不知道光标在哪 */
+  el.textContent = original || PLACEHOLDER;
+  el.focus();
+  try {
+    const r = document.createRange(); r.selectNodeContents(el);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  } catch (err) {}
+  let done = false;
+  const finish = (commit) => {
+    if (done) return; done = true;
+    el.contentEditable = 'false';
+    el.classList.remove('editing');
+    let txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (txt === PLACEHOLDER) txt = '';          /* 没改就回车 = 仍然是空标签 */
+    if (!commit) { el.textContent = original || PLACEHOLDER; }
+    else if (!txt) { S.notes = S.notes.filter(x => x.id !== n.id); }
+    else { n.text = txt; }
+    renderNotes(); save();
+  };
+  el.onblur = () => finish(true);
+  el.onkeydown = ev => {
+    ev.stopPropagation();            /* 别让 Backspace 冒泡到全局删除逻辑 */
+    if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); el.blur(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); el.textContent = original; el.blur(); }
+  };
+}
 stage.addEventListener('wheel', e => {
   if (!e.ctrlKey && !e.metaKey) return;
   e.preventDefault();
@@ -4011,7 +4078,9 @@ document.getElementById('btnNote').onclick = () => {
 };
 window.addEventListener('keydown', e => {
   if (e.key === 'Delete' || e.key === 'Backspace') {
-    if (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+    const ae = document.activeElement;
+    /* 备注就地编辑时 Backspace 属于删字，不能触发"删除设备" */
+    if (ae && (/INPUT|TEXTAREA/.test(ae.tagName) || ae.isContentEditable)) return;
     if (selWire) { S.wires = S.wires.filter(w => w.id !== selWire); selWire = null; updateAnalogChannels(false); renderAll(); save(); }
     else if (selNote) { S.notes = S.notes.filter(n => n.id !== selNote); selNote = null; renderNotes(); save(); }
     else if (S.activeDev) removeDevice(S.activeDev);
@@ -4152,7 +4221,7 @@ function openWorkbench(mode) {
   });
   if (mode === 'sys' && typeof renderSys === 'function') renderSys();
   if (mode === 'packets') renderPackets();
-  if (mode === 'dash') drawChart();
+  if (mode === 'dash') renderDashCharts();   /* 必须重建卡片：只 drawChart 时容器可能是空的 */
   if (mode === 'console') renderConsole();
 }
 function termPrint(text, cls) {
@@ -4701,11 +4770,14 @@ document.getElementById('pktFilter').addEventListener('change', e => { pktFilter
 /* pktClear 由 bindUI 统一绑定 */
 
 /* ---------------- 数据看板 ---------------- */
-function sensorDevices() { return seriesList().filter(s => s.varDef); }
+/* 全局数据看板：传感器原始通道与项目变量都列出来，便于直接观察现场数据 */
+function sensorDevices() { return seriesList(); }
 function drawChart() {
   const cs = document.querySelectorAll('.dash-canvas');
-  if (!cs.length) return;
   const ss = sensorDevices();
+  /* 设备/变量在运行中变化时，卡片数量会与数据源对不上 —— 直接重建，保证曲线始终对应正确的通道 */
+  if (cs.length !== ss.length) { if (typeof renderDashCharts === 'function') renderDashCharts(); return; }
+  if (!cs.length) return;
   cs.forEach((cv, idx) => {
     const s = ss[idx]; if (!s) return;
     const ctx = cv.getContext('2d');
@@ -4716,10 +4788,33 @@ function drawChart() {
     ctx.clearRect(0, 0, w, h);
     const dark = document.documentElement.getAttribute('data-theme') !== 'light';
     const grid = dark ? 'rgba(139,148,158,.16)' : 'rgba(27,31,36,.12)';
-    const min = s.min, max = s.max;
+    /* Y 轴：数据变化远小于设定量程时自动放大，否则温度恒定在 0~60 里就是一条直线 */
+    let min = s.min, max = s.max;
+    const pts = (s.hist || []).slice(-140);
+    const vs = pts.map(p => p.v).filter(v => Number.isFinite(v));
+    if (vs.length > 1) {
+      const dlo = Math.min.apply(null, vs), dhi = Math.max.apply(null, vs);
+      const dspan = dhi - dlo, span = (max - min) || 1;
+      if (dspan < span * 0.2) {
+        const pad = Math.max(dspan * 0.6, span * 0.02, 0.5);
+        min = dlo - pad; max = dhi + pad;
+      }
+    }
     ctx.strokeStyle = grid; ctx.lineWidth = 1;
     for (let i = 1; i < 4; i++) { const y = h * i / 4; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
-    const pts = (s.hist || []).slice(-140);
+    if (!pts.length) {
+      ctx.fillStyle = dark ? '#6e7b8f' : '#8a94a6';
+      ctx.font = '11px "Microsoft YaHei",sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(s.reachable === false ? '未连通 · 无数据' : '等待采样…（启动仿真后出点）', w / 2, h / 2);
+      ctx.textAlign = 'start';
+    }
+    if (pts.length === 1) {
+      /* 只有一个采样点时画个点，别让用户以为坏了 */
+      ctx.beginPath();
+      ctx.arc(w / 2, h - ((pts[0].v - min) / ((max - min) || 1)) * h * .9 - h * .05, 3, 0, Math.PI * 2);
+      ctx.fillStyle = s.status === false ? '#f85149' : '#2f81f7'; ctx.fill();
+    }
     if (pts.length > 1) {
       const col = s.status === false ? '#f85149' : '#2f81f7';
       const xOf = i => (i / (pts.length - 1)) * w;
@@ -4729,10 +4824,17 @@ function drawChart() {
         const y = h - ((p.v - min) / (max - min || 1)) * h * .9 - h * .05;
         i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
       });
-      ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.stroke();
+      ctx.lineJoin = 'round'; ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.stroke();
       ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
-      ctx.fillStyle = dark ? 'rgba(47,129,247,.11)' : 'rgba(47,129,247,.09)'; ctx.fill();
+      ctx.fillStyle = dark ? 'rgba(47,129,247,.09)' : 'rgba(47,129,247,.07)'; ctx.fill();
     }
+  });
+  /* 卡片上的当前值也在这里刷新一次：打开看板时不必等下一帧 */
+  ss.forEach((s, i) => {
+    const el = document.getElementById('dv' + i);
+    if (!el) return;
+    el.textContent = s.reachable === false ? '--'
+      : (s.val != null && isFinite(s.val) ? Number(s.val).toFixed(s.digits) : '—');
   });
   const side = document.getElementById('dashValues');
   if (side) {
@@ -4745,9 +4847,9 @@ function drawChart() {
 }
 function renderDashCharts() {
   const box = document.getElementById('dashCharts');
-  const ss = seriesList().filter(s => s.varDef);
+  const ss = sensorDevices();
   if (!ss.length) {
-    box.innerHTML = '<div class="wk-empty">还没有建立变量。<br>在主站 / PLC 的配置抽屉 → 「变量映射表」里加一行（变量名 + 从站 + 寄存器），启动仿真后这里就会画线。</div>';
+    box.innerHTML = '<div class="wk-empty">还没有可画的通道。<br>添加传感器 / 模拟量模块，或到主站 / PLC 的「变量映射表」建一行变量，启动仿真后这里就会画线。</div>';
     return;
   }
   box.innerHTML = ss.map((s, i) =>
@@ -5520,7 +5622,7 @@ function pgWidgetHTML(w, i) {
       '<button class="pg-wbtn sm" data-wbtn="' + i + '"' + (on ? '' : ' disabled') + '>写入</button>' +
       '<div class="pg-cap">' + (off ? '未连通 · 不可写入' : '写寄存器 / 线圈') + '</div></div>';
   } else if (w.t === 'text') {
-    body = '<div class="pg-text">' + esc(w.text || '双击文字组件，在右侧编辑内容') + '</div>';
+    body = '<div class="pg-text">' + esc(w.text || '双击这里输入文字') + '</div>';
   }
   const tools = pageEdit.preview ? '' :
     '<div class="pg-tools"><span class="ty">' + esc((PG_TYPES.find(x => x.t === w.t) || {}).n || w.t) + '</span>' +
@@ -5637,12 +5739,14 @@ function bindPageProp() {
     const el = document.getElementById(id); if (!el) return;
     el.oninput = e => {
       fn(e.target.value);
-      const cv = document.getElementById('pgCanvas');
+      /* 容器是 peCanvas；早期写成不存在的 pgCanvas，导致改标题/文字/单位都不刷新 */
+      const cv = document.getElementById('peCanvas');
       if (cv) {
         const ws = pageEdit.page.widgets;
         cv.innerHTML = ws.length ? ws.map(pgWidgetHTML).join('') :
           '<div class="pg-blank">组件为空 —— 从左侧点选组件加入页面</div>';
         drawPageCharts();
+        lastPgSig = '';
       }
       save();
     };
@@ -5794,6 +5898,21 @@ function renderPageEditor() {
     if (window.innerWidth <= 760) {
       const pr = document.getElementById('peProp');
       if (pr) setTimeout(() => pr.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 40);
+    }
+  });
+  /* 双击文字组件：直接进入编辑（聚焦右侧文本域），手机上再滚到眼前 */
+  canvas.addEventListener('dblclick', e => {
+    const el = e.target.closest('.pg-widget');
+    if (!el || pageEdit.preview) return;
+    const w = p.widgets[Number(el.dataset.i)];
+    if (!w || w.t !== 'text') return;
+    e.preventDefault();
+    pageEdit.sel = Number(el.dataset.i);
+    refreshPageWidgets(true); renderPageProp();
+    const ta = document.getElementById('pText');
+    if (ta) {
+      ta.focus(); ta.select();
+      if (window.innerWidth <= 760) ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
   });
   canvas.addEventListener('dragstart', e => {
@@ -8063,7 +8182,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.4.9'];
+  const lines = ['@project NE_IOTSIM v1.5.0'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(stripRuntime(d.cfg)), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -8071,9 +8190,12 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.4.9', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.5.0', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
-  }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last'
+  }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
+    /* state 全是运行态（lastSample / val / varLast / topics / ch / 计数），
+       写进工程会让导入后采样与轮询的时间戳错位，必须整体丢弃 */
+    k === 'state'
     ? undefined : v)));
   return lines.join('\n');
 }
@@ -8085,7 +8207,12 @@ function parseProject(text) {
   if (!obj.devices || !Array.isArray(obj.devices)) throw new Error('缺少设备段');
   const known = obj.devices.filter(d => d && d.type && DEFS[d.type]);
   const unknown = obj.devices.length - known.length;
-  S.devices = known.map(d => Object.assign({ id: uid('d'), x: 100, y: 100, cfg: {}, regs: {}, coils: {}, state: {}, history: [] }, d));
+  S.devices = known.map(d => {
+    const dev = Object.assign({ id: uid('d'), x: 100, y: 100, cfg: {}, regs: {}, coils: {}, state: {}, history: [] }, d);
+    dev.state = {};              /* 运行态一律重置：采样/轮询/断线都从零开始 */
+    dev.history = [];
+    return dev;
+  });
   if (unknown) toast(unknown + ' 台未知型号设备已跳过');
   /* 老工程里 last 可能是上一次运行的大数值，导入后必须归零，否则轮询不触发 */
   S.devices.forEach(d => {
@@ -8106,6 +8233,7 @@ function parseProject(text) {
   S.packets = []; S.activeDev = S.devices.length ? S.devices[0].id : null;
   const maxId = Math.max(0, ...S.devices.map(d => Number(String(d.id).replace(/\D/g, '')) || 0));
   S.nextId = Math.max(S.nextId, maxId + 1);
+  if (typeof rebuildIdIndex === 'function') rebuildIdIndex();
   return { dev: S.devices.length, wire: S.wires.length };
 }
 function save() {
@@ -8217,7 +8345,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.4.9 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.0 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8369,7 +8497,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.4.9</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.5.0</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
