@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.5.1 (OPC写服务与协议命令修正版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.5.2 (OPC地址空间树与规则命中统计版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -1903,6 +1903,8 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
 /* 备注就地编辑态 */
 .note.editing{outline:1px solid var(--cy);outline-offset:2px;background:var(--bg2);cursor:text;user-select:text;min-width:40px;white-space:pre-wrap;z-index:2}
 .note.blank{color:var(--tx3);font-style:italic}
+
+.cfg-table td.cfg-ro{font:11px var(--mono);color:var(--tx3);white-space:nowrap}
 
 </style>
 </head>
@@ -4983,9 +4985,12 @@ function cfgField(f) {
 }
 function cfgTable(key, cols, rows) {
   const head = cols.map(c => '<th>' + esc(c.label) + '</th>').join('') + '<th></th>';
-  const body = (rows || []).map((r, i) => '<tr data-i="' + i + '">' + cols.map(c =>
-    '<td><input data-tbl="' + key + '" data-i="' + i + '" data-col="' + c.k + '" value="' + esc(r[c.k] == null ? '' : r[c.k]) + '" /></td>'
-  ).join('') + '<td><button class="cfg-del" data-tbl="' + key + '" data-i="' + i + '" title="删除这一行">×</button></td></tr>').join('');
+  const body = (rows || []).map((r, i) => '<tr data-i="' + i + '">' + cols.map(c => {
+    /* ro: 只读列（运行态统计），只展示不参与编辑 */
+    if (c.ro) return '<td class="cfg-ro">' + esc(c.fmt ? c.fmt(r[c.k]) : (r[c.k] == null ? '—' : r[c.k])) + '</td>';
+    return '<td><input data-tbl="' + key + '" data-i="' + i + '" data-col="' + c.k + '" value="' +
+      esc(r[c.k] == null ? '' : r[c.k]) + '" /></td>';
+  }).join('') + '<td><button class="cfg-del" data-tbl="' + key + '" data-i="' + i + '" title="删除这一行">×</button></td></tr>').join('');
   return '<div class="cfg-table-wrap"><table class="cfg-table"><thead><tr>' + head + '</tr></thead><tbody>' + body +
     '</tbody></table><button class="btn sm cfg-add" data-tbl="' + key + '">＋ 添加一行</button></div>';
 }
@@ -5093,7 +5098,8 @@ function cfgSchema(d) {
     G.push({ title: '规则表', html: cfgTable('rules', [
       { k: 'src', label: '源 Topic' }, { k: 'op', label: '条件' }, { k: 'th', label: '阈值' },
       { k: 'action', label: '动作' }, { k: 'topic', label: '目标 Topic' }, { k: 'payload', label: '载荷' },
-      { k: 'dev', label: '设备ID' }, { k: 'coil', label: '线圈' }, { k: 'value', label: '值' }
+      { k: 'dev', label: '设备ID' }, { k: 'coil', label: '线圈' }, { k: 'value', label: '值' },
+      { k: 'hits', label: '命中', ro: true }, { k: 'lastHit', label: '最近命中', ro: true, fmt: v => v ? clock(v) : '—' }
     ], d.cfg.rules || []), help: '条件：> >= < <= ==；动作：pub 发布 / coil 写线圈 / ao 写模拟量输出。coil 与 ao 必须填设备ID（画布卡片底部可查）。规则引擎到执行器还要有链路：经交换机 → 网关/主站 → 485，断开时命中会记「执行器不可达」。' });
   }
   if (def.role === 'both') {
@@ -6354,6 +6360,9 @@ function runRules(topic, payload, b) {
     for (const rule of (r.cfg.rules || [])) {
       if (!topicMatch(rule.src, topic)) continue;
       if (!ruleCond(val, rule.op, Number(rule.th))) continue;
+      /* 命中统计：调规则时最需要看的就是"到底触发过没有、什么时候" */
+      rule.hits = (rule.hits || 0) + 1;
+      rule.lastHit = S.sim.t;
       r.state.ok = (r.state.ok || 0) + 1; r.state.lastRx = S.sim.t;
       const fields = [
         { name: '规则', bytes: '—', val: rule.name || rule.src, desc: '命中条件的规则' },
@@ -6498,8 +6507,14 @@ function handleMQTTCmd(cmd, a, d) {
     d.cfg.rules = d.cfg.rules || [];
     if (lo === 'show') {
       termPrint('规则表（' + d.cfg.rules.length + '）：', 'hl');
-      d.cfg.rules.forEach((r, i) => termPrint('  [' + (i + 1) + '] ' + r.src + ' ' + r.op + ' ' + r.th +
-        ' → ' + (r.action === 'pub' ? 'pub ' + r.topic + ' "' + r.payload + '"' : r.action === 'coil' ? 'coil ' + r.dev + '.' + r.coil : 'ao ' + r.dev)));
+      d.cfg.rules.forEach((r, i) => {
+        const desc = r.src + ' ' + r.op + ' ' + r.th +
+          ' → ' + (r.action === 'pub' ? 'pub ' + r.topic + ' "' + r.payload + '"'
+            : r.action === 'coil' ? 'coil ' + ((byId(r.dev) || {}).name || r.dev) + '.' + r.coil
+              : 'ao ' + ((byId(r.dev) || {}).name || r.dev));
+        const stat = r.hits ? '   命中 ' + r.hits + ' 次 · 最近 ' + clock(r.lastHit || 0) : '   尚未命中';
+        termPrint('  [' + (i + 1) + '] ' + desc + stat, r.hits ? 'ok' : 'dim');
+      });
       return true;
     }
     if (lo === 'del') {
@@ -6636,16 +6651,44 @@ function logOPC(dir, src, dst, fr, note, status) {
 function opcFind(nodes, key) {
   return nodes.find(n => n.id === key || n.name === key) || null;
 }
-function opcBrowse(c) {
+function opcBrowse(c, target) {
   const srv = opcServerOf(c);
   if (!srv) { termPrint('同一以太网段上没有 OPC UA 服务器。', 'err'); return; }
   const nodes = opcNodes(srv);
-  logOPC('TX', c, srv, opcFrame(1, null), '客户端请求浏览服务器地址空间。');
-  logOPC('RX', srv, c, opcFrame(0x81, null), 'Objects 文件夹下有 ' + nodes.length + ' 个变量节点。');
-  termPrint('地址空间（' + srv.name + '）：', 'hl');
-  nodes.forEach((n, i) => termPrint('  [' + (i + 1) + '] ' + n.id + '  ' + n.name +
-    '  ' + n.type + ' = ' + Number(opcNodeValue(srv, n)).toFixed(n.digits || 0) + ' ' + (n.unit || ''), 'ok'));
-  termPrint('用 read <NodeId 或名称> 读取；sub <NodeId> 订阅数据变化。', 'dim');
+  const dev = (srv.cfg && srv.cfg.deviceName) || srv.name;
+  const t = String(target || '').trim();
+
+  logOPC('TX', c, srv, opcFrame(1, null),
+    'BrowseRequest：' + (t ? '浏览 ' + t + ' 的子节点。' : '从 Root 逐层浏览地址空间。'));
+
+  const varLine = (n, last) => termPrint('         ' + (last ? '└─ ' : '├─ ') + n.id + '  ' + n.name +
+    '  ' + n.type + ' = ' + Number(opcNodeValue(srv, n)).toFixed(n.digits || 0) + ' ' + (n.unit || ''), 'ok');
+  const showVars = () => nodes.forEach((n, i) => varLine(n, i === nodes.length - 1));
+
+  if (!t) {
+    /* 完整树：Root → Objects → Device → 变量，缩进表示层级 */
+    termPrint('地址空间（' + srv.name + '）', 'hl');
+    termPrint('Root', 'dim');
+    termPrint(' └─ Objects', 'dim');
+    termPrint('     └─ ' + dev + '   （Device，' + nodes.length + ' 个变量节点）', 'dim');
+    showVars();
+    termPrint('browse Objects / browse ' + dev + ' 只看某一层；read / write 用 NodeId 或名称。', 'dim');
+  } else if (/^root$/i.test(t)) {
+    termPrint('Root', 'hl');
+    termPrint(' └─ Objects   （文件夹，i=85）', 'ok');
+  } else if (/^objects$/i.test(t)) {
+    termPrint('Objects', 'hl');
+    termPrint(' └─ ' + dev + '   （Device，' + nodes.length + ' 个变量）', 'ok');
+  } else if (t === dev || t === 'Device' || t === srv.name) {
+    termPrint(dev + '   （Device）', 'hl');
+    showVars();
+  } else {
+    const n = opcFind(nodes, t);
+    if (!n) { termPrint('地址空间里没有节点：' + t + '（用 browse 看树）', 'err'); return; }
+    termPrint(n.name + '（' + n.type + '）是变量节点，没有子节点；read ' + n.id + ' 读值，write ' + n.id + ' <值> 写值。', 'warn');
+  }
+  logOPC('RX', srv, c, opcFrame(0x81, null),
+    'BrowseResponse：Objects 下有 ' + nodes.length + ' 个变量节点，含 NodeId、浏览名、数据类型与当前值。');
   c.state.ok++;
 }
 function opcRead(c, key) {
@@ -6723,7 +6766,7 @@ function opcAutoPush(dt) {
 function handleOPC(cmd, a, d) {
   const role = DEFS[d.type].role;
   const lo = (a[1] || '').toLowerCase();
-  if (cmd === 'browse' && role === 'opcclient') { opcBrowse(d); return true; }
+  if (cmd === 'browse' && role === 'opcclient') { opcBrowse(d, a[1]); return true; }
   if (cmd === 'read' && role === 'opcclient' && a[1]) { opcRead(d, a[1]); return true; }
   if (cmd === 'write' && role === 'opcclient' && a[1]) { opcWrite(d, a[1], a[2]); return true; }
   if (cmd === 'sub' && role === 'opcclient' && a[1] && !/^\//.test(a[1])) { opcSub(d, a[1]); return true; }
@@ -8205,10 +8248,13 @@ function stripRuntime(cfg) {
   if (Array.isArray(out.polls)) out.polls = out.polls.map(p => {
     const q = Object.assign({}, p); delete q.last; return q;
   });
+  if (Array.isArray(out.rules)) out.rules = out.rules.map(r => {
+    const q = Object.assign({}, r); delete q.hits; delete q.lastHit; return q;
+  });
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.5.1'];
+  const lines = ['@project NE_IOTSIM v1.5.2'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(stripRuntime(d.cfg)), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -8216,9 +8262,11 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.5.1', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.5.2', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
+    /* 规则命中统计是运行态 */
+    k === 'hits' || k === 'lastHit' ||
     /* state 全是运行态（lastSample / val / varLast / topics / ch / 计数），
        写进工程会让导入后采样与轮询的时间戳错位，必须整体丢弃 */
     k === 'state'
@@ -8243,6 +8291,7 @@ function parseProject(text) {
   /* 老工程里 last 可能是上一次运行的大数值，导入后必须归零，否则轮询不触发 */
   S.devices.forEach(d => {
     (d.cfg && d.cfg.polls || []).forEach(p => { p.last = 0; });
+    (d.cfg && d.cfg.rules || []).forEach(r => { delete r.hits; delete r.lastHit; });
   });
   const seenWire = new Set();
   S.wires = (obj.wires || []).filter(w => {
@@ -8371,7 +8420,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.1 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.2 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8523,7 +8572,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.5.1</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.5.2</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +

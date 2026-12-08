@@ -230,6 +230,9 @@ Rule-01 ───┼── SW-01 ── Edge-GW ──485── relay
    ```
    rule show
    ```
+   每条规则后面会显示**命中次数和最近命中时间**，例如
+   `命中 3 次 · 最近 00:12.400`；没触发过则显示「尚未命中」。
+   配置抽屉里的「规则表」同样有这两列（只读）。
 
 3. 触发：
    ```
@@ -318,11 +321,19 @@ sub factory/line1/temp         ← 再订阅对的
    ```
    browse
    ```
-   返回 3 个变量节点：
+   按真实地址空间返回一棵树：
    ```
-   [1] ns=1;i=1  Temperature   Double = 26.5 ℃
-   [2] ns=1;i=2  Humidity      Double = 55 %
-   [3] ns=1;i=3  SetPoint      Double = 30 ℃
+   Root
+    └─ Objects
+        └─ OPCUA-Server   （Device，3 个变量节点）
+            ├─ ns=1;i=1  Temperature  Double = 26.5 ℃
+            ├─ ns=1;i=2  Humidity     Double = 52 %
+            └─ ns=1;i=3  Setpoint     Double = 30.0 ℃
+   ```
+   逐层看也可以：
+   ```
+   browse Objects          → 只看 Objects 文件夹下有什么
+   browse OPCUA-Server     → 只看这台设备下的变量
    ```
 2. 读一个节点：
    ```
@@ -419,13 +430,14 @@ node add 压力 Double 0 kPa 40005
 |---|---|
 | `rule add <源主题> <op> <阈值> pub <目标主题> <载荷>` | 命中后发布 |
 | `rule coil <源主题> <op> <阈值> <设备> <线圈> <0\|1>` | 命中后写线圈 |
-| `rule show` / `rule del <序号>` | 查看 / 删除 |
+| `rule show` / `rule del <序号>` | 查看（含命中统计）/ 删除 |
 
 ### OPC UA 客户端
 
 | 命令 | 说明 |
 |---|---|
-| `browse` | 浏览地址空间 |
+| `browse` | 浏览完整地址空间树 |
+| `browse <Objects\|设备名>` | 只看某一层 |
 | `read <节点>` | 读节点值 |
 | `write <节点> <值>` | 写节点值（落到绑定的寄存器） |
 | `sub <节点>` | 建立订阅 |
