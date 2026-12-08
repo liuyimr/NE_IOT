@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.5.0 (组态编辑与看板刷新修正版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.5.1 (OPC写服务与协议命令修正版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -4288,7 +4288,7 @@ const CMDS = [
   { c: 'show clients | show topics | show subs | clear retained', u: 'Broker 侧状态', need: d => DEFS[d.type].role === 'broker' },
   { c: 'set report <ms> | set topic <主题> | set qos <0|1|2>', u: '上报设置', need: d => !!d.cfg.mqtt },
   { c: 'rule show | rule add | rule coil | rule del', u: '规则引擎', need: d => DEFS[d.type].role === 'rule' },
-  { c: 'browse | read <节点> | sub <节点> | show nodes', u: 'OPC UA 客户端', need: d => DEFS[d.type].role === 'opcclient' },
+  { c: 'browse | read <节点> | write <节点> <值> | sub <节点> | show subs', u: 'OPC UA 客户端', need: d => DEFS[d.type].role === 'opcclient' },
   { c: 'node add <id> <名称> | show nodes', u: 'OPC UA 服务器节点', need: d => DEFS[d.type].role === 'opcserver' },
   { c: 'join | uplink <值> | show lora | set sf|bw|period|duty', u: 'LoRaWAN 节点', need: d => DEFS[d.type].role === 'loranode' },
   { c: 'show devices', u: 'LoRa 网关下的节点', need: d => DEFS[d.type].role === 'loraserver' },
@@ -5094,7 +5094,7 @@ function cfgSchema(d) {
       { k: 'src', label: '源 Topic' }, { k: 'op', label: '条件' }, { k: 'th', label: '阈值' },
       { k: 'action', label: '动作' }, { k: 'topic', label: '目标 Topic' }, { k: 'payload', label: '载荷' },
       { k: 'dev', label: '设备ID' }, { k: 'coil', label: '线圈' }, { k: 'value', label: '值' }
-    ], d.cfg.rules || []), help: '条件：> >= < <= ==；动作：pub 发布 / coil 写线圈 / ao 写模拟量输出。coil 与 ao 必须填设备ID（画布卡片底部可查），否则规则命中时会报「执行器不存在」。' });
+    ], d.cfg.rules || []), help: '条件：> >= < <= ==；动作：pub 发布 / coil 写线圈 / ao 写模拟量输出。coil 与 ao 必须填设备ID（画布卡片底部可查）。规则引擎到执行器还要有链路：经交换机 → 网关/主站 → 485，断开时命中会记「执行器不可达」。' });
   }
   if (def.role === 'both') {
     G.push({ title: '协议转换映射表', html: cfgTable('maps', [
@@ -6443,6 +6443,7 @@ function handleMQTTCmd(cmd, a, d) {
     termPrint('遗嘱已设置：' + a[1] + ' = ' + a[2] + '（drop 时由 Broker 代发）', 'ok'); save(); return true;
   }
   if (cmd === 'show' && lo === 'mqtt') {
+    if (!def.ports || !def.ports.some(p => p.t === 'eth')) return false;
     const cs = mqttClientState(d);
     const b = byId(cs.brokerId);
     termPrint('MQTT 客户端：' + (cs.connected ? '已连接 ' + (b ? b.name : '?') : '未连接'), cs.connected ? 'ok' : 'warn');
@@ -6453,7 +6454,7 @@ function handleMQTTCmd(cmd, a, d) {
     return true;
   }
   if (cmd === 'show' && lo === 'clients') {
-    if (!isBroker(d)) return termPrint('show clients 要在 MQTT Broker 上执行 —— 双击 Broker 设备再输入。', 'err');
+    if (!isBroker(d)) return false;   /* 交给其它协议的命令处理器 */
     const bs = mqttBrokerState(d), ids = Object.keys(bs.clients);
     termPrint('在线客户端（' + ids.length + '）：', 'hl');
     if (!ids.length) termPrint('  （无）', 'dim');
@@ -6466,7 +6467,7 @@ function handleMQTTCmd(cmd, a, d) {
     return true;
   }
   if (cmd === 'show' && lo === 'topics') {
-    if (!isBroker(d)) return termPrint('show topics 要在 MQTT Broker 上执行 —— 双击 Broker 设备再输入。', 'err');
+    if (!isBroker(d)) return false;
     const bs = mqttBrokerState(d), ts = Object.keys(bs.retained);
     termPrint('Retain 保留主题（' + ts.length + '）：', 'hl');
     if (!ts.length) termPrint('  （无）', 'dim');
@@ -6474,7 +6475,7 @@ function handleMQTTCmd(cmd, a, d) {
     return true;
   }
   if (cmd === 'show' && lo === 'subs') {
-    if (!isBroker(d)) return termPrint('show subs 要在 MQTT Broker 上执行 —— 双击 Broker 设备再输入。', 'err');
+    if (!isBroker(d)) return false;
     const ss = mqttBrokerState(d).subs;
     termPrint('订阅表（' + ss.length + '）：', 'hl');
     if (!ss.length) termPrint('  （无）', 'dim');
@@ -6482,7 +6483,7 @@ function handleMQTTCmd(cmd, a, d) {
     return true;
   }
   if (cmd === 'clear' && lo === 'retained') {
-    if (!isBroker(d)) return termPrint('clear retained 要在 MQTT Broker 上执行。', 'err');
+    if (!isBroker(d)) return false;
     mqttBrokerState(d).retained = {}; termPrint('保留消息已清空。', 'warn'); save(); return true;
   }
   if (cmd === 'set' && (lo === 'report' || lo === 'topic' || lo === 'qos')) {
@@ -6584,6 +6585,7 @@ function topicSeries(consumer) {
 const OPC_SVC = {
   1: 'BrowseRequest', 0x81: 'BrowseResponse',
   2: 'ReadRequest', 0x82: 'ReadResponse',
+  5: 'WriteRequest', 0x85: 'WriteResponse',
   3: 'CreateSubscriptionRequest', 0x83: 'PublishResponse',
   4: 'UnsubscribeRequest'
 };
@@ -6656,6 +6658,23 @@ function opcRead(c, key) {
   termPrint(n.id + ' ' + n.name + ' = ' + Number(val).toFixed(n.digits || 0) + ' ' + (n.unit || ''), 'ok');
   c.state.ok++; srv.state.ok++;
 }
+/* 写服务：对应 OPC UA 的 Write，和"按钮组件写变量"是同一件事 */
+function opcWrite(c, key, value) {
+  const srv = opcServerOf(c); if (!srv) { termPrint('同一以太网段上没有 OPC UA 服务器。', 'err'); return; }
+  const n = opcFind(opcNodes(srv), key);
+  if (!n) { termPrint('节点不存在：' + key + '（先 browse 看地址空间）', 'err'); return; }
+  const v = Number(value);
+  if (!isFinite(v)) { termPrint('用法：write <节点> <数值>，例如 write ns=1;i=3 28', 'err'); return; }
+  const scale = Math.pow(10, Number(n.digits) || 0);
+  if (n.reg != null) srv.regs[n.reg] = Math.round(v * scale);
+  else n.val = v;
+  logOPC('TX', c, srv, opcFrame(5, n, v, { srv }), 'WriteRequest：请求把新值写入变量节点。');
+  logOPC('RX', srv, c, opcFrame(0x85, n, v, { srv }), 'WriteResponse：Good，写入成功；只读节点会返回 Bad。');
+  termPrint(n.id + ' ' + n.name + ' ← ' + v.toFixed(n.digits || 0) + ' ' + (n.unit || '') + '（写入成功）', 'ok');
+  c.state.ok++; srv.state.ok++;
+  if (typeof refreshCardsSoft === 'function') refreshCardsSoft();
+  save();
+}
 function opcSub(c, key) {
   const srv = opcServerOf(c); if (!srv) { termPrint('找不到 OPC UA 服务器。', 'err'); return; }
   const n = opcFind(opcNodes(srv), key);
@@ -6706,6 +6725,7 @@ function handleOPC(cmd, a, d) {
   const lo = (a[1] || '').toLowerCase();
   if (cmd === 'browse' && role === 'opcclient') { opcBrowse(d); return true; }
   if (cmd === 'read' && role === 'opcclient' && a[1]) { opcRead(d, a[1]); return true; }
+  if (cmd === 'write' && role === 'opcclient' && a[1]) { opcWrite(d, a[1], a[2]); return true; }
   if (cmd === 'sub' && role === 'opcclient' && a[1] && !/^\//.test(a[1])) { opcSub(d, a[1]); return true; }
   if (cmd === 'unsub' && role === 'opcclient') { opcUnsub(d, a[1]); return true; }
   if (cmd === 'show' && lo === 'nodes') {
@@ -6714,7 +6734,7 @@ function handleOPC(cmd, a, d) {
     termPrint('地址空间（' + nodes.length + ' 节点）：', 'hl');
     nodes.forEach((n, i) => termPrint('  [' + (i + 1) + '] ' + n.id + '  ' + n.name + '  ' + n.type +
       ' = ' + Number(opcNodeValue(d, n)).toFixed(n.digits || 0) + ' ' + (n.unit || '') +
-      (n.reg != null ? '  ← 400' + String(Number(n.reg) + 1).padStart(2, '0') : ''), 'ok'));
+      (n.reg != null ? '  ← ' + Number(n.reg) : ''), 'ok'));
     return true;
   }
   if (cmd === 'show' && lo === 'subs') {
@@ -7826,7 +7846,7 @@ const LABS = [
     expect: 'pub 35 后规则日志出现命中记录，继电器线圈 1 变 1，alarm/temp 收到 HIGH。',
     hint: [
       '双击规则引擎输入 rule add factory/line1/temp > 30 pub alarm/temp HIGH。',
-      '再输入 rule coil factory/line1/temp > 30 <继电器设备ID或名称> 1 1 —— 设备 ID 见卡片底部或配置抽屉标题。',
+      '再输入 rule coil factory/line1/temp > 30 relay 1 1 —— 继电器在网关的 485 总线上，链路要通才会动作。',
       '双击 ESP32-01：pub factory/line1/temp 35，报文监视器切「仅规则事件」看命中记录。'
     ],
     build() {
@@ -7835,8 +7855,14 @@ const LABS = [
       const n = addDevice('node', 80, 80, { name: 'ESP32-01', cfg: { mqtt: { topic: 'factory/line1/temp', report: 0 } } });
       const b = addDevice('broker', 620, 80, { name: 'Broker-01' });
       const r = addDevice('rule', 620, 300, { name: 'Rule-01' });
-      const rl = addDevice('relay', 300, 300, { name: 'relay' });
+      const gw = addDevice('gateway', 300, 300, { name: 'Edge-GW' });
+      const rl = addDevice('relay', 80, 300, { name: 'relay' });
       wireUp(n, 'ETH', sw, '1'); wireUp(sw, '2', b, 'ETH'); wireUp(sw, '3', r, 'ETH');
+      wireUp(sw, '4', gw, 'ETH');
+      /* 执行器在 485 现场总线上：规则引擎 → 交换机 → 网关 → 485 → 继电器 */
+      wireUp(gw, 'A', rl, 'A'); wireUp(gw, 'B', rl, 'B');
+      S.notes.push({ id: uid('n'), x: 80, y: 470,
+        text: '规则引擎不直连现场设备：命令要经 交换机 → 网关 → 485 才能落到继电器线圈' });
       S.activeDev = r.id;
       updateAnalogChannels(false);
     }
@@ -8182,7 +8208,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.5.0'];
+  const lines = ['@project NE_IOTSIM v1.5.1'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(stripRuntime(d.cfg)), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -8190,7 +8216,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.5.0', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.5.1', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* state 全是运行态（lastSample / val / varLast / topics / ch / 计数），
@@ -8345,7 +8371,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.0 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.1 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8497,7 +8523,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.5.0</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.5.1</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
