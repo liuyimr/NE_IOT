@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.5.4 (温湿度双路与AI输入类型版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.5.5 (变量线性换算版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -1915,6 +1915,15 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
 .card .rd .sep{color:var(--tx3);font-size:10px;margin:0 1px}
 .card .rd b.h2{color:var(--cy2,var(--cy))}
 
+/* 属性面板：变量线性换算 */
+.pg-scale{border:1px solid var(--line);border-radius:6px;padding:8px 9px;margin-bottom:10px;background:var(--bg3)}
+.pg-scale .t{font-size:11px;color:var(--tx2);font-weight:600;margin-bottom:6px}
+.pg-scale .t .dim{font-weight:400;color:var(--tx3);font-size:10px}
+.pg-scale .row{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--tx3);margin-bottom:5px}
+.pg-scale .row input{width:100%;min-width:0;flex:1 1 0}
+.pg-scale .hint2{font-size:10px;color:var(--cy);line-height:1.5;margin-top:2px}
+.pg-scale .hint2.dim{color:var(--tx3);font-size:9.5px}
+
 </style>
 </head>
 <body>
@@ -3224,14 +3233,36 @@ function resolveVarSource(owner, v) {
   }
   return { err: '未指定设备' };
 }
+/* 变量线性换算：优先用「原始段 → 工程段」的两点映射，没配就退回比例系数。
+   例：原始 250~1050 对应 0~100，则 260 → 1.25 */
+function linearEng(raw, v) {
+  /* 目标段直接用变量的工程量程 min / max：例如原始 0~1000 → 0~100，则 260 得 26.0 */
+  const rMin = Number(v.rawMin), rMax = Number(v.rawMax);
+  const eMin = Number(v.min), eMax = Number(v.max);
+  const spanOk = Number.isFinite(rMin) && Number.isFinite(rMax) && rMax !== rMin &&
+    Number.isFinite(eMin) && Number.isFinite(eMax) && eMax !== eMin;
+  if (spanOk) return eMin + (Number(raw) - rMin) * (eMax - eMin) / (rMax - rMin);
+  const scale = Number.isFinite(Number(v.scale)) && Number(v.scale) !== 0 ? Number(v.scale) : 1;
+  return Number(raw) * scale;
+}
+/* 换算说明，供界面显示"260 → 26.0"这类提示 */
+function linearNote(v, raw) {
+  const rMin = Number(v.rawMin), rMax = Number(v.rawMax);
+  const eMin = Number(v.min), eMax = Number(v.max);
+  if (Number.isFinite(rMin) && Number.isFinite(rMax) && rMax !== rMin &&
+      Number.isFinite(eMin) && Number.isFinite(eMax) && eMax !== eMin) {
+    const txt = raw == null ? '' : '　当前 ' + raw + ' → ' + linearEng(raw, v).toFixed(Number(v.digits) || 1);
+    return '线性换算：' + rMin + '~' + rMax + ' → ' + eMin + '~' + eMax + txt;
+  }
+  return '比例系数 ×' + (Number(v.scale) || 1);
+}
 function readVar(owner, v) {
   const key = String(Number(v.reg) || 40001);
   const r = resolveVarSource(owner, v);
-  if (r.err) return { has: false, val: null, err: r.err, key };
+  if (r.err) return { has: false, val: null, err: r.err, key, raw: null };
   const raw = (r.dev.regs || {})[key];
   const has = raw != null && Number.isFinite(Number(raw));
-  const scale = Number.isFinite(Number(v.scale)) && Number(v.scale) !== 0 ? Number(v.scale) : 1;
-  return { has, val: has ? Number(raw) * scale : null, dev: r.dev, key };
+  return { has, val: has ? linearEng(raw, v) : null, raw: has ? Number(raw) : null, dev: r.dev, key };
 }
 function sampleVars() {
   for (const d of S.devices) {
@@ -5163,10 +5194,13 @@ function cfgSchema(d) {
         { k: 'name', label: '变量名' }, { k: 'devId', label: '设备ID' },
         { k: 'slave', label: '从站号' }, { k: 'reg', label: '寄存器' },
         { k: 'unit', label: '单位' }, { k: 'scale', label: '比例' },
-        { k: 'digits', label: '小数' }, { k: 'min', label: '下限' },
-        { k: 'max', label: '上限' }, { k: 'every', label: '周期ms' }
+        { k: 'rawMin', label: '原始下限' }, { k: 'rawMax', label: '原始上限' },
+        { k: 'digits', label: '小数' }, { k: 'min', label: '工程下限' },
+        { k: 'max', label: '工程上限' }, { k: 'every', label: '周期ms' }
       ], d.cfg.vars || []),
-      help: '设备ID 可填卡片底部显示的编号（如 d3），也可直接填设备名称（如 TH-01）；留空则按「从站号」自动匹配。寄存器填完整地址如 40001；比例 0.1 表示读数×0.1。变量会出现在看板 / 可视化终端的数据源里。' });
+      help: '设备ID 可填卡片底部显示的编号（如 d3），也可直接填设备名称（如 TH-01）；留空则按「从站号」自动匹配。' +
+        '换算两种方式：① 只填「比例」，读数 × 比例（0.1 = 除以 10）；' +
+        '② 填「原始下限/上限」+「工程下限/上限」做线性换算，例如 原始 0~1000 → 工程 0~100，则 260 显示 26.0（此时比例不生效）。' });
   }
 
   /* MQTT */
@@ -5738,6 +5772,30 @@ function pgWidgetHTML(w, i) {
     '<h3>' + esc(w.title || '') + '</h3>' + body + '</div>';
 }
 
+/* 变量线性换算：直接在可视化终端里改，不用切回主站配置 */
+function pgVarOfWidget(w, ss) {
+  const s = (ss || []).find(x => x.id === w.src);
+  if (!s || !s.varDef) return null;
+  const owner = byId(String(w.src).split(':')[0]);
+  if (!owner || !owner.cfg || !Array.isArray(owner.cfg.vars)) return null;
+  const uid = String(w.src).split(':var')[1];
+  const v = owner.cfg.vars.find(x => varUid(x) === uid);
+  return v ? { v, owner } : null;
+}
+function scaleEditorHTML(w, ss) {
+  const hit = pgVarOfWidget(w, ss);
+  if (!hit) return '';
+  const v = hit.v;
+  const n = (id, val, ph) => '<input id="' + id + '" type="number" step="any" value="' +
+    (val == null || !isFinite(Number(val)) ? '' : Number(val)) + '" placeholder="' + ph + '">';
+  const hasRaw = (v.rawMin !== undefined || v.rawMax !== undefined);
+  return '<div class="pg-scale"><div class="t">变量线性换算 <span class="dim">（' + esc(v.name || '') + '）</span></div>' +
+    '<div class="row">原始 ' + n('pRawMin', v.rawMin, '下限') + ' ~ ' + n('pRawMax', v.rawMax, '上限') + '</div>' +
+    '<div class="row">工程 ' + n('pEngMin', v.min, '下限') + ' ~ ' + n('pEngMax', v.max, '上限') + '</div>' +
+    '<div class="hint2">' + esc(linearNote(v, readVar(hit.owner, v).raw)) + '</div>' +
+    '<div class="hint2 dim">原始段与工程段都填 = 按两点线性换算（例：原始 0~1000 → 工程 0~100，读数 260 显示 26.0）；' +
+    '只留工程段 = 用比例系数' + (hasRaw ? '' : '（当前 ×' + (Number(v.scale) || 1) + '）') + '</div></div>';
+}
 function pgPropHTML() {
   const w = pageEdit.page.widgets[pageEdit.sel];
   if (!w || pageEdit.preview) return '<div class="pg-empty">点选组件编辑属性<br><small>左侧点击可添加组件</small></div>';
@@ -5766,7 +5824,7 @@ function pgPropHTML() {
         (s.reachable ? '' : ' · 未连通') + '</span></label>').join('') + '</div>'
         : '<div class="pg-hint">还没有变量：先去主站 / PLC 的「变量映射表」建一行。</div>');
   } else {
-    h += '<label>数据源<select id="pSrc">' + opt + '</select></label>' + srcHint +
+    h += '<label>数据源<select id="pSrc">' + opt + '</select></label>' + srcHint + scaleEditorHTML(w, ss) +
       '<label>单位<input id="pUnit" value="' + esc(w.unit || '') + '" placeholder="留空取数据源单位"></label>' +
       '<label>小数位<select id="pDigits">' + [0, 1, 2, 3].map(n =>
         '<option value="' + n + '"' + (Number(w.digits) === n ? ' selected' : '') + '>' + n + ' 位</option>').join('') + '</select></label>';
@@ -5940,6 +5998,7 @@ function renderPageProp() {
 function bindPageProp() {
   const w = pageEdit.page.widgets[pageEdit.sel];
   if (!w || pageEdit.preview) return;
+  const ss = pgVarList(byId(pageEdit.devId));
   /* 文本输入只重绘画布，不重建右侧属性面板 —— 否则输入一个字符就失焦 */
   const bind = (id, fn) => {
     const el = document.getElementById(id); if (!el) return;
@@ -5966,6 +6025,29 @@ function bindPageProp() {
   bind('pVal', v => { w.value = Number(v); });
   const wk = document.getElementById('pWkind');
   if (wk) wk.onchange = e => { w.wkind = e.target.value; renderPageEditor(); };
+  /* 线性换算：直接改绑定的那个变量对象 */
+  const scHit = pgVarOfWidget(w, ss);
+  if (scHit) {
+    const sv = scHit.v;
+    const bindNum = (id, key) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.oninput = () => {
+        const raw = el.value.trim();
+        sv[key] = raw === '' ? null : Number(raw);
+        if (key === 'min' || key === 'max' || key === 'rawMin' || key === 'rawMax') {
+          /* 改完量程后曲线 Y 轴与柱图比例都要跟着变 */
+          lastPgSig = '';
+        }
+        refreshPageWidgets(true);
+        save();
+        const hint = document.querySelector('.pg-scale .hint2');
+        if (hint) hint.textContent = linearNote(sv, readVar(scHit.owner, sv).raw);
+      };
+    };
+    bindNum('pRawMin', 'rawMin'); bindNum('pRawMax', 'rawMax');
+    bindNum('pEngMin', 'min'); bindNum('pEngMax', 'max');
+  }
   /* 柱图多选：勾选即加入对比 */
   const multis = document.querySelectorAll('[data-srcm]');
   if (multis.length) {
@@ -8512,7 +8594,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.5.4'];
+  const lines = ['@project NE_IOTSIM v1.5.5'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(stripRuntime(d.cfg)), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -8520,7 +8602,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.5.4', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.5.5', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* 规则命中统计是运行态 */
@@ -8637,6 +8719,11 @@ function showHelp() {
     '组件有数值卡 / 仪表盘 / 实时曲线 / 状态灯 / <b>柱状图（可多变量对比）</b> / <b>按钮（写变量）</b> / <b>设置值（写变量）</b> / 文字。' +
     '按钮点击即按「写入值」写寄存器或线圈（自动按比例换算），设置值组件运行时可输入。' +
     '终端可拖动排序、导出独立 HTML；Web 看板是只读固定布局，不可拖动、不提供导出。</p></div>' +
+    '<div class="kv"><b>变量线性换算</b><p>现场读数常常要换算成工程量（如 260 → 26.0℃）。两种做法：<br>' +
+    '① <b>比例</b>：变量表里填「比例」0.1，读数 × 0.1；<br>' +
+    '② <b>两点线性换算</b>：填「原始下限/上限」和「工程下限/上限」，例如 原始 0~1000 → 工程 0~100，则 260 显示 26.0。' +
+    '两段都填时比例不生效，曲线 Y 轴与仪表量程自动跟着工程段走。<br>' +
+    '可视化终端里选中组件后，右侧「变量线性换算」可直接改这 4 个数，不用切回主站配置。</p></div>' +
     '<div class="kv"><b>温湿度传感器与模拟量模块</b><p><b>温湿度传感器</b>有两路信号模型：配置抽屉里用「编辑哪一路」在<b>温度（40001）</b>与<b>湿度（40002）</b>之间切换，' +
     '两路各自有基准值 / 幅度 / 周期，采样时同时驱动，卡片上并列显示两个读数。' +
     '<b>模拟量采集模块</b>每 2 个通道共用一个输入类型（真实模块的拨码）：接 4–20mA 就拨电流档、接 0–10V 就拨电压档；' +
@@ -8686,7 +8773,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.4 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.5 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8838,7 +8925,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.5.4</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.5.5</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
