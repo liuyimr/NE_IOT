@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.5.3 (通信连线动画与柱状图版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.5.4 (温湿度双路与AI输入类型版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -1912,6 +1912,9 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
 .pg-multi-item input{margin:0}
 .pg-bar{width:100%;flex:1;min-height:96px;display:block}
 
+.card .rd .sep{color:var(--tx3);font-size:10px;margin:0 1px}
+.card .rd b.h2{color:var(--cy2,var(--cy))}
+
 </style>
 </head>
 <body>
@@ -2108,7 +2111,10 @@ const DEFS = {
     name: '温湿度传感器', kind: 'sensor', icon: 'ic-thermo', model: 'Modbus RTU 从站 · 24V 供电',
     ports: [{ n: 'A', t: 'rs485' }, { n: 'B', t: 'rs485' }, { n: 'PWR', t: 'pin' }, { n: 'GND', t: 'gnd' }],
     role: 'slave',
-    cfg: { addr: 1, baud: 9600, parity: 'N', sample: 1000, sensor: { base: 26, amp: 3.5, period: 18000, reg: 40001, unit: '℃', digits: 1, min: 0, max: 60 } },
+    cfg: { addr: 1, baud: 9600, parity: 'N', sample: 1000,
+      editTarget: 'temp',
+      sensor: { base: 26, amp: 3.5, period: 18000, reg: 40001, unit: '℃', digits: 1, min: 0, max: 60 },
+      hum: { base: 55, amp: 5, period: 22000, reg: 40002, unit: '%', digits: 1, min: 0, max: 100 } },
     regs: { 40001: 260, 40002: 520 }, note: '40001 温度×10 / 40002 湿度×10'
   },
   meter: {
@@ -2272,7 +2278,8 @@ const DEFS = {
       { n: 'AI1+', t: 'ain' }, { n: 'AI1-', t: 'ainneg' },
       { n: 'AI2+', t: 'ain' }, { n: 'AI2-', t: 'ainneg' }
     ],
-    role: 'slave', cfg: { addr: 5, baud: 9600, parity: 'N', sample: 1000, channels: 2 },
+    role: 'slave', cfg: { addr: 5, baud: 9600, parity: 'N', sample: 1000, channels: 2,
+      chModes: ['4-20mA', '4-20mA'] },   /* 每 2 个通道共享一个输入类型开关（真实模块的 DIP）*/
     regs: { 40001: 0, 40002: 0 }, note: '标准信号采集从站：AI 通道工程量存 40001 起，RTU 从站地址 5'
   },
   ai4: {
@@ -2285,7 +2292,8 @@ const DEFS = {
       { n: 'AI3+', t: 'ain' }, { n: 'AI3-', t: 'ainneg' },
       { n: 'AI4+', t: 'ain' }, { n: 'AI4-', t: 'ainneg' }
     ],
-    role: 'slave', cfg: { addr: 6, baud: 9600, parity: 'N', sample: 1000, channels: 4 },
+    role: 'slave', cfg: { addr: 6, baud: 9600, parity: 'N', sample: 1000, channels: 4,
+      chModes: ['4-20mA', '4-20mA'] },   /* 4 路 = 2 组，每组一个输入类型开关 */
     regs: { 40001: 0, 40002: 0, 40003: 0, 40004: 0 }, note: '4 路标准信号采集从站：40001~40004 对应 AI1~AI4'
   },
   ao: {
@@ -2562,7 +2570,7 @@ function wireLive(w) {
     const pt = portType(d, end.p);
     if (['rs485', 'eth', 'lora', 'nb'].includes(pt)) {
       const st = d.state || {};
-      const lastAct = Math.max(st.lastRx || 0, st.lastTx || 0);
+      const lastAct = Math.max(st.lastRx || 0, st.lastTx || 0, st.lastData || 0);
       if (lastAct > 0 && S.sim.t - lastAct < 2500) return true;
     }
   }
@@ -2897,8 +2905,12 @@ function answer(master, medium, fr, job, reqPkt) {
 function sampleSensors(dt) {
   let sampled = false;
   for (const d of S.devices) {
-    const cfg = d.cfg, sen = cfg.sensor;
-    if (!sen) continue;
+    const cfg = d.cfg;
+    /* 一台设备可能有多路信号：温湿度传感器同时有温度与湿度模型 */
+    const chans = [];
+    if (cfg.sensor) chans.push({ def: cfg.sensor, key: 'val' });
+    if (cfg.hum) chans.push({ def: cfg.hum, key: 'hum' });
+    if (!chans.length) continue;
     const period = Math.max(100, Number(cfg.sample) || 1000);
     if (S.sim.t - (d.state.lastSample || 0) < period) continue;
     /* 没供电的从站不采样：真实设备断电后不会产生新数据 */
@@ -2906,14 +2918,24 @@ function sampleSensors(dt) {
     d.state.powerOff = false;
     d.state.lastSample = S.sim.t;
     sampled = true;
-    const raw = Number(sen.base) + Number(sen.amp) * Math.sin(S.sim.t / Number(sen.period || 18000)) + (Math.random() - .5) * Number(sen.amp) * .12;
-    const v = Math.max(Number(sen.min), Math.min(Number(sen.max), raw));
-    const scale = Math.pow(10, Number(sen.digits) || 0);
-    d.regs[sen.reg] = Math.round(v * scale);
-    d.state.val = d.regs[sen.reg] / scale;
-    d.state.unit = sen.unit;
-    d.history.push({ t: S.sim.t, v: d.state.val });
-    if (d.history.length > MAX_SAMPLES) d.history.shift();
+    for (const ch of chans) {
+      const sen = ch.def;
+      const raw = Number(sen.base) + Number(sen.amp) * Math.sin(S.sim.t / Number(sen.period || 18000)) +
+        (Math.random() - .5) * Number(sen.amp) * .12;
+      const v = Math.max(Number(sen.min), Math.min(Number(sen.max), raw));
+      const scale = Math.pow(10, Number(sen.digits) || 0);
+      d.regs[sen.reg] = Math.round(v * scale);
+      d.state[ch.key] = d.regs[sen.reg] / scale;
+      d.state[ch.key + 'Unit'] = sen.unit;
+      if (ch.key === 'val') {
+        d.history.push({ t: S.sim.t, v: d.state.val });
+        if (d.history.length > MAX_SAMPLES) d.history.shift();
+      } else {
+        d.state[ch.key + 'Hist'] = d.state[ch.key + 'Hist'] || [];
+        d.state[ch.key + 'Hist'].push({ t: S.sim.t, v: d.state[ch.key] });
+        if (d.state[ch.key + 'Hist'].length > MAX_SAMPLES) d.state[ch.key + 'Hist'].shift();
+      }
+    }
     registerSample(d);
   }
   updateAnalogChannels(sampled);
@@ -2995,6 +3017,14 @@ function updateAnalogChannels(hist) {
       else if (!grounded(ai.id, minusPort)) { ok = false; reason = reason || minusPort + ' 没有回到电源地'; }
       if (!has24V(ai, 'PWR')) { ok = false; reason = reason || 'AI 模块 PWR 未接 24V'; }
       if (!grounded(ai.id, 'GND')) { ok = false; reason = reason || 'AI 模块 GND 未接电源地'; }
+      /* 输入类型必须与变送器一致：4–20mA 变送器接在电压档上，真实模块会读成 0 或乱跳 */
+      const grp = Math.floor(chIdx / 2);
+      const mode = (ai.cfg.chModes || [])[grp] || '4-20mA';
+      if (mode !== (current ? '4-20mA' : '0-10V')) {
+        ok = false;
+        reason = reason || ('AI' + (chIdx + 1) + ' 这组拨在' + (mode === '4-20mA' ? '电流' : '电压') +
+          '档，接入的却是 ' + (current ? '4–20mA 电流' : '0–10V 电压') + ' 信号 —— 按模块拨码改正');
+      }
     }
     const frac = (Number(d.state.val) - Number(sen.min)) / ((Number(sen.max) - Number(sen.min)) || 1);
     if (current) sig = 4 + Math.max(0, Math.min(1, frac)) * 16 + (Math.random() - .5) * .06;
@@ -3142,6 +3172,11 @@ function seriesList(consumer) {
       const hist = (d.state.varHist || {})[uid] || [];
       const label = v.name || ('V' + (i + 1));
       const nMin = Number(v.min), nMax = Number(v.max);
+      /* 画面/看板是内存直读，不产生报文；打时间戳让它的网线也能显示数据在动 */
+      if (r.has && consumer && consumer.id !== d.id && S.sim.running) {
+        consumer.state = consumer.state || {};
+        consumer.state.lastData = S.sim.t;
+      }
       out.push({
         id: d.id + ':var' + uid, devId: d.id,
         name: label + ' · ' + d.name,   /* 多台主站/PLC 时靠后缀区分同名变量 */
@@ -3471,6 +3506,17 @@ function devValue(d) {
     const unit = d.state.unit || (def.cfg.sensor || {}).unit || '';
     const digits = (def.cfg.sensor || {}).digits;
     const v = digits == null ? d.state.val : Number(d.state.val).toFixed(digits);
+    /* 温湿度传感器有两路读数，卡片上一起给出来 */
+    if (d.state.hum != null && isFinite(d.state.hum)) {
+      const hu = d.state.humUnit || (def.cfg.hum || {}).unit || '';
+      const hd = (def.cfg.hum || {}).digits;
+      const hv = hd == null ? d.state.hum : Number(d.state.hum).toFixed(hd);
+      return {
+        html: '<b>' + esc(v) + '</b><span class="u">' + esc(unit) + '</span>' +
+              ' <span class="sep">/</span> <b class="h2">' + esc(hv) + '</b><span class="u">' + esc(hu) + '</span>',
+        txt: v + unit + ' / ' + hv + hu
+      };
+    }
     return { html: '<b>' + esc(v) + '</b><span class="u">' + esc(unit) + '</span>', txt: v + unit };
   }
   if (def.role === 'master') {
@@ -5046,10 +5092,19 @@ function cfgSchema(d) {
         : '主站作为客户端，源端口由系统临时分配；目的地址就是从站的 IP:端口。' });
   }
 
-  /* 传感器：量程、基准、幅度、周期 */
+  /* 传感器：温湿度这类双路设备先选要编辑哪一路 */
   if (d.cfg.sensor) {
-    const s = d.cfg.sensor;
-    G.push({ title: '传感器信号模型', fields: [
+    const dual = !!d.cfg.hum;
+    if (dual) {
+      G.push({ title: '信号模型', fields: [
+        sel('编辑哪一路', d.cfg, 'editTarget', [['temp', '温度（40001）'], ['hum', '湿度（40002）']],
+          { help: '一路是温度、一路是湿度，切换后下面编辑对应那一路的模型参数' })
+      ] });
+    }
+    const isHum = dual && d.cfg.editTarget === 'hum';
+    const s = isHum ? d.cfg.hum : d.cfg.sensor;
+    const M = dual ? (isHum ? 1 : 0) : 0;
+    G.push({ title: (dual ? (isHum ? '湿度信号模型' : '温度信号模型') : '传感器信号模型') + (M ? '（第二路）' : ''), fields: [
       num('基准值', s, 'base', { step: 0.1, help: '物理量围绕该值波动' }),
       num('变化幅度', s, 'amp', { step: 0.1, help: '波动的半幅；设 0 则恒定' }),
       num('变化周期 ms', s, 'period', { min: 100, step: 100, help: '仿真时钟驱动，周期越短曲线越密' }),
@@ -5057,8 +5112,10 @@ function cfgSchema(d) {
       num('量程上限', s, 'max', { step: 0.1 }),
       txt('单位', s, 'unit'),
       num('小数位', s, 'digits', { min: 0, max: 4 }),
-      sel('信号类型', s, 'signal', [['4-20mA', '4–20mA 两线制'], ['0-10V', '0–10V 三线制']],
-        { help: '仅变送器有此项；改成另一种信号时记得检查接线' }),
+      (s === d.cfg.sensor
+        ? sel('信号类型', s, 'signal', [['4-20mA', '4–20mA 两线制'], ['0-10V', '0–10V 三线制']],
+            { help: '仅变送器有此项；改成另一种信号时记得检查接线' })
+        : null),
       num('寄存器地址', s, 'reg', { help: '传感器读数写入的保持寄存器完整地址' })
     ] });
     /* 故障注入原先只在控制台 fault 命令里，这里补上鼠标入口 */
@@ -5069,6 +5126,24 @@ function cfgSchema(d) {
           { help: '改完立即生效，配合看板 / 报文观察从站如何表现' })
       ] });
     }
+  }
+
+  /* 模拟量采集模块：每 2 个通道共享一个输入类型（真实模块的 DIP 开关）*/
+  if (def.kind === 'io' && (def.ports || []).some(p => p.t === 'ain')) {
+    const n = Number(d.cfg.channels) || 2;
+    const modes = d.cfg.chModes = Array.isArray(d.cfg.chModes) ? d.cfg.chModes : [];
+    const groups = Math.ceil(n / 2);
+    const fields = [];
+    for (let g = 0; g < groups; g++) {
+      while (modes.length < groups) modes.push('4-20mA');
+      const c1 = g * 2 + 1, c2 = Math.min(n, g * 2 + 2);
+      /* k 必须唯一：直接用数字索引会让多个下拉共用同一个 data-k */
+      fields.push({ k: 'chm' + g, label: '通道 ' + c1 + (c2 > c1 ? '–' + c2 : '') + ' 输入类型',
+        type: 'select', options: [['4-20mA', '电流 4–20mA'], ['0-10V', '电压 0–10V']],
+        help: '一组 2 通道共用一个拨码；必须与变送器输出类型一致，否则读数会异常',
+        get: () => modes[g], set: v => { modes[g] = v; } });
+    }
+    G.push({ title: '模拟量输入类型（每 2 通道一组）', fields, help: '接的是 4–20mA 变送器就把对应组拨到电流档；接 0–10V 就拨到电压档。' });
   }
 
   /* 模拟量输出 */
@@ -5308,7 +5383,7 @@ function renderConfig() {
   const groups = cfgSchema(d);
   body.innerHTML = groups.map(g =>
     '<section class="cfg-group"><h4>' + esc(g.title) + '</h4>' +
-    (g.fields ? '<div class="cfg-grid">' + g.fields.map(f => f.type === 'static'
+    (g.fields ? '<div class="cfg-grid">' + g.fields.filter(Boolean).map(f => f.type === 'static'
       ? '<div class="cfg-f"><label>' + esc(f.label) + '</label><div class="cfg-static">' + esc(f.get()) + '</div></div>'
       : cfgField(f)).join('') + '</div>' : '') +
     (g.html || '') + (g.help ? '<p class="cfg-help">' + esc(g.help) + '</p>' : '') + '</section>'
@@ -5399,10 +5474,13 @@ function bindCfgEvents(d) {
   const body = document.getElementById('cfgBody');
   body.querySelectorAll('[data-k]').forEach(el => {
     el.onchange = () => {
-      const f = cfgSchema(d).flatMap(g => g.fields || []).find(x => x.k === el.dataset.k);
+      const f = cfgSchema(d).flatMap(g => g.fields || []).filter(Boolean)
+        .find(x => String(x.k) === String(el.dataset.k));
       if (!f || !f.set) return;
       f.set(el.type === 'checkbox' ? el.checked : el.value);
       applyCfgChange(d);
+      /* 切换信号模型 / 输入类型后要重建抽屉，否则下面的参数组不会跟着换 */
+      if (el.dataset.k === 'editTarget' || /^chm\d+$/.test(el.dataset.k)) renderConfig();
     };
   });
   body.querySelectorAll('[data-tbl]').forEach(el => {
@@ -8434,7 +8512,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.5.3'];
+  const lines = ['@project NE_IOTSIM v1.5.4'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(stripRuntime(d.cfg)), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -8442,7 +8520,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.5.3', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.5.4', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* 规则命中统计是运行态 */
@@ -8559,8 +8637,13 @@ function showHelp() {
     '组件有数值卡 / 仪表盘 / 实时曲线 / 状态灯 / <b>柱状图（可多变量对比）</b> / <b>按钮（写变量）</b> / <b>设置值（写变量）</b> / 文字。' +
     '按钮点击即按「写入值」写寄存器或线圈（自动按比例换算），设置值组件运行时可输入。' +
     '终端可拖动排序、导出独立 HTML；Web 看板是只读固定布局，不可拖动、不提供导出。</p></div>' +
+    '<div class="kv"><b>温湿度传感器与模拟量模块</b><p><b>温湿度传感器</b>有两路信号模型：配置抽屉里用「编辑哪一路」在<b>温度（40001）</b>与<b>湿度（40002）</b>之间切换，' +
+    '两路各自有基准值 / 幅度 / 周期，采样时同时驱动，卡片上并列显示两个读数。' +
+    '<b>模拟量采集模块</b>每 2 个通道共用一个输入类型（真实模块的拨码）：接 4–20mA 就拨电流档、接 0–10V 就拨电压档；' +
+    '拨错档会直接报「拨在电压档，接入的却是 4–20mA」，不会让你误以为是传感器坏了。</p></div>' +
     '<div class="kv"><b>连线上的流动虚线</b><p>仿真运行时，<b>通信线</b>（RS485 A/B、以太网）只要最近 2.5 秒内有报文收发就会变成流动虚线；' +
     '<b>模拟量线</b>（4–20mA / 0–10V）在信号回路有效时流动；<b>电源线</b>（+24V / GND）永远静止 —— 它不是数据通道。' +
+    '可视化终端 / 看板是内存直读、不产生报文，读到有效值时也会让它的网线流动。' +
     '所以排查"为什么这条线不动"时：先看仿真是否在运行，再看这条线是不是通信/信号线，最后看有没有报文或有效信号。</p></div>' +
     '<div class="kv"><b>供电与 485 多站接线</b><p>温湿度传感器、智能电表、DI/DO 模块都是 24V 供电：' +
     '<b>PSU +24V → 设备 PWR，PSU GND → 设备 GND</b>，两根都接上才工作。没供电时主站会报「从站无应答（未供电）」，就不会误判成地址或波特率问题。' +
@@ -8603,7 +8686,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.3 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.4 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8755,7 +8838,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.5.3</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.5.4</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
