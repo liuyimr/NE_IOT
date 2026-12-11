@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.5.2 (OPC地址空间树与规则命中统计版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.5.3 (通信连线动画与柱状图版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -1906,6 +1906,12 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
 
 .cfg-table td.cfg-ro{font:11px var(--mono);color:var(--tx3);white-space:nowrap}
 
+/* 柱图：多选数据源 */
+.pg-multi{display:flex;flex-direction:column;gap:3px;max-height:150px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin-bottom:10px;background:var(--bg3)}
+.pg-multi-item{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--tx2);margin:0!important;cursor:pointer}
+.pg-multi-item input{margin:0}
+.pg-bar{width:100%;flex:1;min-height:96px;display:block}
+
 </style>
 </head>
 <body>
@@ -2545,10 +2551,20 @@ function wireLive(w) {
   if (!S.sim.running) return false;
   for (const end of [w.a, w.b]) {
     const d = byId(end.d); if (!d) continue;
+    /* 1) 模拟量回路：4-20mA / 0-10V 有有效信号 */
     if (d.state && d.state.signal && d.state.signal.ok) return true;
     if (DEFS[d.type].kind === 'io' && d.state.ch && d.state.ch.some(c => c && c.ok)) return true;
-    /* 开关量回路：有线连着就视为有信号（便于观察通断） */
+    /* 2) 开关量回路：通断本身就是信号 */
     if (['switch', 'lamp', 'di', 'dout'].includes(DEFS[d.type].kind)) return true;
+    /* 3) 通信链路（RS485 / 以太网 / LoRa / NB）：最近 2.5 秒内收发过报文就算有数据在流动。
+       只对通信端口生效 —— 否则电源线也会跟着动。
+       少了这一条，Modbus 从站与主站之间的 485 线永远不会流动（之前只判了模拟量与开关量） */
+    const pt = portType(d, end.p);
+    if (['rs485', 'eth', 'lora', 'nb'].includes(pt)) {
+      const st = d.state || {};
+      const lastAct = Math.max(st.lastRx || 0, st.lastTx || 0);
+      if (lastAct > 0 && S.sim.t - lastAct < 2500) return true;
+    }
   }
   return false;
 }
@@ -5451,7 +5467,7 @@ function applyCfgChange(d) {
 let pageEdit = null, pageTimer = 0;
 const PG_TYPES = [
   { t: 'value', n: '数值卡' }, { t: 'gauge', n: '仪表盘' }, { t: 'chart', n: '实时曲线' },
-  { t: 'status', n: '状态指示' }, { t: 'button', n: '按钮（写变量）' },
+  { t: 'status', n: '状态指示' }, { t: 'bar', n: '柱状图（多变量）' }, { t: 'button', n: '按钮（写变量）' },
   { t: 'setter', n: '设置值（写变量）' }, { t: 'text', n: '文字标题' }
 ];
 /* 写入变量：只允许已建立、且当前画面连得上的项目变量 */
@@ -5616,6 +5632,10 @@ function pgWidgetHTML(w, i) {
     body = '<div class="pg-status ' + cls + '"><i></i><b>' + (cls === 'off' ? '无数据' : bad ? '告警' : '正常') + '</b>' +
       '<span>' + esc(val) + ' ' + esc(unit) + '</span></div>' +
       '<div class="pg-cap">阈值 ' + esc(w.hi == null ? '未设置' : w.hi + unit) + '</div>';
+  } else if (w.t === 'bar') {
+    const ids = (w.srcs && w.srcs.length) ? w.srcs : (w.src ? [w.src] : []);
+    body = '<canvas class="pg-bar" data-i="' + i + '"></canvas>' +
+      '<div class="pg-cap">' + (ids.length ? ids.length + ' 个变量对比' : '未选择数据源') + '</div>';
   } else if (w.t === 'button') {
     const on = s && s.reachable !== false && w.src;
     body = '<div class="pg-btn-wrap"><button class="pg-wbtn' + (on ? '' : ' off') + '" data-wbtn="' + i + '"' +
@@ -5659,6 +5679,14 @@ function pgPropHTML() {
   let h = '<h4>组件属性</h4><label>标题<input id="pTitle" value="' + esc(w.title || '') + '"></label>';
   if (w.t === 'text') {
     h += '<label>文字内容<textarea id="pText" rows="4">' + esc(w.text || '') + '</textarea></label>';
+  } else if (w.t === 'bar') {
+    const cur = new Set((w.srcs && w.srcs.length) ? w.srcs : (w.src ? [w.src] : []));
+    h += '<label>对比变量（可多选，每项一根柱）</label>' +
+      (ss.length ? '<div class="pg-multi">' + ss.map(s =>
+        '<label class="pg-multi-item"><input type="checkbox" data-srcm="' + esc(s.id) + '"' +
+        (cur.has(s.id) ? ' checked' : '') + '><span>' + esc(s.name) +
+        (s.reachable ? '' : ' · 未连通') + '</span></label>').join('') + '</div>'
+        : '<div class="pg-hint">还没有变量：先去主站 / PLC 的「变量映射表」建一行。</div>');
   } else {
     h += '<label>数据源<select id="pSrc">' + opt + '</select></label>' + srcHint +
       '<label>单位<input id="pUnit" value="' + esc(w.unit || '') + '" placeholder="留空取数据源单位"></label>' +
@@ -5680,6 +5708,95 @@ function pgPropHTML() {
   return h;
 }
 
+/* 柱状图：每个变量一根柱，按各自量程归一化 */
+function drawPageBars() {
+  if (!pageEdit) return;
+  const owner = byId(pageEdit.devId);
+  const ss = seriesList(owner);
+  document.querySelectorAll('#peCanvas .pg-bar').forEach(cv => {
+    const i = Number(cv.dataset.i);
+    const w = pageEdit.page.widgets[i];
+    if (!w) return;
+    const ids = (w.srcs && w.srcs.length) ? w.srcs : (w.src ? [w.src] : []);
+    const items = ids.map(id => ss.find(s => s.id === id)).filter(Boolean);
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, W, H);
+    const dark = document.documentElement.getAttribute('data-theme') !== 'light';
+    if (!items.length) {
+      c.fillStyle = dark ? '#6e7b8f' : '#8a94a6';
+      c.font = '11px "Microsoft YaHei",sans-serif';
+      c.textAlign = 'center';
+      c.fillText('在右侧选择要对比的变量', W / 2, H / 2);
+      return;
+    }
+    const padTop = 18, padBottom = 22, gap = 14;
+    const areaH = Math.max(6, H - padTop - padBottom);
+    /* 柱宽上限 64px 并居中：否则只有两三个变量时柱子会变成大色块 */
+    const maxBW = 64;
+    const bw = Math.min(maxBW, Math.max(8, (W - gap * (items.length + 1)) / items.length));
+    const totalW = bw * items.length + gap * (items.length - 1);
+    const startX = Math.max(gap, (W - totalW) / 2);
+    const PAL = ['#2f81f7', '#3fb950', '#e3b341', '#a371f7', '#f85149', '#39c5cf'];
+    const baseY = padTop + areaH;
+    /* 网格线 25/50/75% */
+    c.strokeStyle = dark ? 'rgba(139,148,158,.13)' : 'rgba(27,31,36,.1)';
+    c.lineWidth = 1;
+    for (let g = 1; g <= 3; g++) {
+      const y = padTop + areaH * (1 - g / 4);
+      c.beginPath(); c.moveTo(0, y + .5); c.lineTo(W, y + .5); c.stroke();
+    }
+    /* 基线 */
+    c.strokeStyle = dark ? 'rgba(139,148,158,.3)' : 'rgba(27,31,36,.22)';
+    c.beginPath(); c.moveTo(0, baseY + .5); c.lineTo(W, baseY + .5); c.stroke();
+    items.forEach((s, k) => {
+      const x = startX + k * (bw + gap);
+      const off = s.reachable === false;
+      const v = (s.val != null && isFinite(s.val)) ? Number(s.val) : null;
+      const lo = Number.isFinite(s.min) ? s.min : 0;
+      const hi = Number.isFinite(s.max) && s.max > lo ? s.max : (lo + 100);
+      let pct = 0, over = false;
+      if (v != null && !off) {
+        pct = Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+        over = v > hi;
+      }
+      const bh = (v == null || off) ? 0 : Math.max(2, areaH * pct);
+      const y = baseY - bh;
+      if (bh > 0) {
+        const col = off ? '#4b5563' : (over ? '#f85149' : PAL[k % PAL.length]);
+        c.fillStyle = col;
+        c.globalAlpha = off ? .5 : .88;
+        const r = Math.min(3, bw / 4);
+        c.beginPath();
+        c.moveTo(x, baseY);
+        c.lineTo(x, y + r);
+        c.quadraticCurveTo(x, y, x + r, y);
+        c.lineTo(x + bw - r, y);
+        c.quadraticCurveTo(x + bw, y, x + bw, y + r);
+        c.lineTo(x + bw, baseY);
+        c.closePath();
+        c.fill();
+        c.globalAlpha = 1;
+      }
+      /* 数值在柱顶上方 */
+      c.fillStyle = over ? '#f85149' : (dark ? '#e6edf3' : '#1b1f24');
+      c.font = '600 11px Consolas,monospace';
+      c.textAlign = 'center';
+      const label = off ? '--' : (v == null ? '—' : v.toFixed(s.digits == null ? 1 : s.digits));
+      c.fillText(label, x + bw / 2, Math.max(11, y - 5));
+      /* 变量名在基线下方 */
+      c.fillStyle = dark ? '#7d8ba3' : '#6d7787';
+      c.font = '9.5px "Microsoft YaHei",sans-serif';
+      let nm = s.name.replace(/ · .*$/, '');
+      if (nm.length > 7) nm = nm.slice(0, 6) + '…';
+      c.fillText(nm, x + bw / 2, baseY + 14);
+    });
+  });
+}
 function drawPageCharts() {
   document.querySelectorAll('#peCanvas .pg-chart').forEach(cv => {
     const owner = pageEdit ? byId(pageEdit.devId) : null;
@@ -5720,14 +5837,19 @@ function refreshPageWidgets(force) {
   const ss = seriesList(byId(pageEdit.devId));
   const sig = pageEdit.page.widgets.map(w => {
     const s = ss.find(x => x.id === w.src);
-    return (s && s.val != null) ? Number(s.val).toFixed(2) : '—';
+    /* 历史长度必须进签名：数值稳住不动时（如恒温）曲线仍要继续长 */
+    return ((s && s.val != null) ? Number(s.val).toFixed(2) : '—') + ':' + ((s && s.hist) ? s.hist.length : 0);
   }).join('|') + '#' + pageEdit.page.widgets.length + '#' + pageEdit.sel;
-  if (!force && sig === lastPgSig) return;
+  if (!force && sig === lastPgSig) {
+    /* 结构没变也要重绘曲线与柱图：否则只在"数值变化"时才更新，看起来像死了 */
+    drawPageCharts(); drawPageBars();
+    return;
+  }
   lastPgSig = sig;
   const ws = pageEdit.page.widgets;
   cv.innerHTML = ws.length ? ws.map(pgWidgetHTML).join('') :
     '<div class="pg-blank">组件为空 —— 从左侧点选组件加入页面</div>';
-  drawPageCharts();
+  drawPageCharts(); drawPageBars();
   /* 属性面板不在这里重建：定时刷新会把正在展开的下拉框/输入框顶掉 */
 }
 /* 只在选中变化、增删组件、切换预览时重建属性面板 */
@@ -5766,6 +5888,17 @@ function bindPageProp() {
   bind('pVal', v => { w.value = Number(v); });
   const wk = document.getElementById('pWkind');
   if (wk) wk.onchange = e => { w.wkind = e.target.value; renderPageEditor(); };
+  /* 柱图多选：勾选即加入对比 */
+  const multis = document.querySelectorAll('[data-srcm]');
+  if (multis.length) {
+    const sync = () => {
+      const ids = Array.from(multis).filter(x => x.checked).map(x => x.dataset.srcm);
+      w.srcs = ids; w.src = ids[0] || '';
+      lastPgSig = '';
+      refreshPageWidgets(true);
+    };
+    multis.forEach(m => m.onchange = sync);
+  }
   const src = document.getElementById('pSrc');
   if (src) src.onchange = e => {
     w.src = e.target.value;
@@ -5992,14 +6125,55 @@ function render(){
         '<path d="M15 82 A44 44 0 1 1 95 82" fill="none" stroke="'+gcol+'" stroke-width="9" stroke-linecap="round" stroke-dasharray="'+(207.3*pct).toFixed(1)+' 999"/>'+
         '<text x="55" y="66" text-anchor="middle">'+val+'</text><text x="55" y="82" text-anchor="middle" class="gu">'+e(unit)+'</text></svg><div class="grange">'+e(s?s.min:'—')+' ~ '+e(s?s.max:'—')+'</div></div>';
     } else if(w.t==='chart')body='<canvas class="pg-chart" data-i="'+i+'"></canvas><div class="pg-cap">'+e(s&&s.reachable===false?'未连通 · 无数据':(s?s.mode:'未绑定数据源'))+'</div>';
+    else if(w.t==='bar')body='<canvas class="pg-bar" data-i="'+i+'"></canvas><div class="pg-cap">'+((w.seriesList&&w.seriesList.length)?w.seriesList.length+' 个变量对比':'未选择数据源')+'</div>';
     else if(w.t==='button'||w.t==='setter'){
       var wOff=s&&s.reachable===false;
-      body='<div class="pg-btn-wrap"><button class="pg-wbtn'+(wOff?' off':'')+'" onclick="alert(\'这是静态导出页，只做展示；写入请在仿真器里操作。\')">'+e(w.title||(w.t==='setter'?'写入':'执行'))+'</button>'+
+      body='<div class="pg-btn-wrap"><button class="pg-wbtn'+(wOff?' off':'')+'" onclick="alert(&#39;这是静态导出页，只做展示；写入请在仿真器里操作。&#39;)">'+e(w.title||(w.t==='setter'?'写入':'执行'))+'</button>'+
         '<div class="pg-cap">写入 '+(w.value==null?(w.t==='setter'?0:1):w.value)+(wOff?' · 未连通':'')+'</div></div>';
     }
     h+='<section class="w '+(Number(w.span)===2?'span2':'')+' '+w.t+'"><h3>'+e(w.title||'')+'</h3>'+body+'</section>';
   });
-  g.innerHTML=h;draw();
+  g.innerHTML=h;draw();try{drawBars()}catch(e){}
+}
+function drawBars(){
+  document.querySelectorAll('canvas.pg-bar').forEach(function(cv){
+    var w=DATA.widgets[Number(cv.dataset.i)];if(!w)return;
+    var items=w.seriesList||[];if(!items.length)return;
+    var W=cv.clientWidth,H=cv.clientHeight;if(!W||!H)return;
+    var d=window.devicePixelRatio||1;cv.width=W*d;cv.height=H*d;
+    var c=cv.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,W,H);
+    var padTop=18,padBottom=22,gap=14;
+    var areaH=Math.max(6,H-padTop-padBottom);
+    var bw=Math.min(64,Math.max(8,(W-gap*(items.length+1))/items.length));
+    var totalW=bw*items.length+gap*(items.length-1);
+    var startX=Math.max(gap,(W-totalW)/2);
+    var PAL=['#2f81f7','#3fb950','#e3b341','#a371f7','#f85149','#39c5cf'];
+    var baseY=padTop+areaH;
+    c.strokeStyle='rgba(139,148,158,.13)';c.lineWidth=1;
+    for(var g=1;g<=3;g++){var yy=padTop+areaH*(1-g/4);c.beginPath();c.moveTo(0,yy+.5);c.lineTo(W,yy+.5);c.stroke()}
+    c.strokeStyle='rgba(139,148,158,.3)';c.beginPath();c.moveTo(0,baseY+.5);c.lineTo(W,baseY+.5);c.stroke();
+    items.forEach(function(s,k){
+      var x=startX+k*(bw+gap);
+      var off=s&&s.reachable===false;
+      var v=(s&&s.val!=null&&isFinite(s.val))?Number(s.val):null;
+      var lo=(s&&isFinite(s.min))?s.min:0;
+      var hi=(s&&isFinite(s.max)&&s.max>lo)?s.max:(lo+100);
+      var pct=0,over=false;
+      if(v!=null&&!off){pct=Math.max(0,Math.min(1,(v-lo)/(hi-lo)));over=v>hi}
+      var bh=(v==null||off)?0:Math.max(2,areaH*pct);
+      var y=baseY-bh;
+      if(bh>0){c.fillStyle=off?'#4b5563':(over?'#f85149':PAL[k%PAL.length]);c.globalAlpha=off?.5:.88;
+        var r=Math.min(3,bw/4);c.beginPath();c.moveTo(x,baseY);c.lineTo(x,y+r);
+        c.quadraticCurveTo(x,y,x+r,y);c.lineTo(x+bw-r,y);c.quadraticCurveTo(x+bw,y,x+bw,y+r);
+        c.lineTo(x+bw,baseY);c.closePath();c.fill();c.globalAlpha=1}
+      c.fillStyle=over?'#f85149':'#e6edf3';c.font='600 11px Consolas,monospace';c.textAlign='center';
+      var label=off?'--':(v==null?'—':v.toFixed(s&&s.digits!=null?s.digits:1));
+      c.fillText(label,x+bw/2,Math.max(11,y-5));
+      c.fillStyle='#7d8ba3';c.font='9.5px "Microsoft YaHei",sans-serif';
+      var nm=String(s&&s.name||'').replace(/ · .*$/,'');if(nm.length>7)nm=nm.slice(0,6)+'…';
+      c.fillText(nm,x+bw/2,baseY+14);
+    });
+  });
 }
 function draw(){
   document.querySelectorAll('canvas.pg-chart').forEach(function(cv){
@@ -6029,14 +6203,20 @@ setInterval(function(){
   });
   render();
 },2200);
-window.addEventListener('resize',draw);
+window.addEventListener('resize',function(){draw();drawBars()});
 `;
 function exportPageHTML() {
   const p = pageEdit.page;
   const ss = seriesList(byId(pageEdit.devId));
-  const widgets = p.widgets.map(w => Object.assign({}, w, {
-    series: w.src ? (ss.find(s => s.id === w.src) || null) : null
-  }));
+  const widgets = p.widgets.map(w => {
+    const o = Object.assign({}, w, { series: w.src ? (ss.find(s => s.id === w.src) || null) : null });
+    /* 柱图是多源：把每个变量快照一起带出去 */
+    if (w.t === 'bar') {
+      const ids = (w.srcs && w.srcs.length) ? w.srcs : (w.src ? [w.src] : []);
+      o.seriesList = ids.map(id => ss.find(s => s.id === id)).filter(Boolean);
+    }
+    return o;
+  });
   const data = JSON.stringify({ title: p.title || '监控页面', widgets }).replace(/</g, '\\u003c');
   const html = '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1.0">' +
@@ -8254,7 +8434,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.5.2'];
+  const lines = ['@project NE_IOTSIM v1.5.3'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(stripRuntime(d.cfg)), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -8262,7 +8442,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.5.2', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.5.3', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* 规则命中统计是运行态 */
@@ -8376,9 +8556,12 @@ function showHelp() {
     '没接线时数值显示 <code>--</code> 并标注「未连通」，写变量按钮也会置灰；把终端接到交换机、主站接到同一网段后立即恢复。' +
     '这样学生必须先接线再谈数据，不能凭空取值。</p></div>' +
     '<div class="kv"><b>可视化终端 / Web 看板</b><p>双击打开组态编辑：左侧「设备与变量」列出已建立的变量，点一下加入画面，再给组件绑定。' +
-    '组件有数值卡 / 仪表盘 / 实时曲线 / 状态灯 / <b>按钮（写变量）</b> / <b>设置值（写变量）</b> / 文字。' +
+    '组件有数值卡 / 仪表盘 / 实时曲线 / 状态灯 / <b>柱状图（可多变量对比）</b> / <b>按钮（写变量）</b> / <b>设置值（写变量）</b> / 文字。' +
     '按钮点击即按「写入值」写寄存器或线圈（自动按比例换算），设置值组件运行时可输入。' +
     '终端可拖动排序、导出独立 HTML；Web 看板是只读固定布局，不可拖动、不提供导出。</p></div>' +
+    '<div class="kv"><b>连线上的流动虚线</b><p>仿真运行时，<b>通信线</b>（RS485 A/B、以太网）只要最近 2.5 秒内有报文收发就会变成流动虚线；' +
+    '<b>模拟量线</b>（4–20mA / 0–10V）在信号回路有效时流动；<b>电源线</b>（+24V / GND）永远静止 —— 它不是数据通道。' +
+    '所以排查"为什么这条线不动"时：先看仿真是否在运行，再看这条线是不是通信/信号线，最后看有没有报文或有效信号。</p></div>' +
     '<div class="kv"><b>供电与 485 多站接线</b><p>温湿度传感器、智能电表、DI/DO 模块都是 24V 供电：' +
     '<b>PSU +24V → 设备 PWR，PSU GND → 设备 GND</b>，两根都接上才工作。没供电时主站会报「从站无应答（未供电）」，就不会误判成地址或波特率问题。' +
     'RS485 多站两种接法都支持：① 主站 A 接第一台的 A、主站 B 接第二台的 B（A/B 本来就是同一对线）；' +
@@ -8408,7 +8591,7 @@ function showHelp() {
     'LoRa：节点 <code>join</code> 入网、<code>uplink 26.5</code> 上报，<code>set sf 7</code> / <code>set period 5000</code> 调占空比，服务器 <code>show devices</code>。' +
     '网关：<code>map add 1 40001 factory/temp 0.1 0 2000</code>，RTU 与 MQTT 帧并列显示。' +
     '报文注入：工作台点「手工注入」，或控制台 <code>inject rtu 01 03 00 00 00 02 C4 0A</code>。</p></div>' +
-    '<div class="kv"><b>可视化页面</b><p>双击「Web 看板」或「可视化终端」打开页面编辑器：添加数值卡 / 仪表盘 / 曲线 / 状态灯，绑定数据源后保存；' +
+    '<div class="kv"><b>可视化页面</b><p>双击「Web 看板」或「可视化终端」打开页面编辑器：添加数值卡 / 仪表盘 / 曲线 / 柱状图 / 状态灯，绑定数据源后保存；' +
     '点「预览」全屏查看，点「导出 HTML」得到可离线双击打开的独立页面。</p></div>' +
     '<div class="kv"><b>仿真时钟与工作台</b><p>顶栏「▶ 运行 / ⏸ 暂停」和 1x / 2x / 5x 倍速控制时间。「工作台 ⌃」是收起状态，点它展开；展开后变「工作台 ⌄」，点它收起。</p></div>' +
     '<div class="kv"><b>故障注入</b><p>在主站控制台输入 <code>set baud 19200</code>（从站仍是 9600），或 <code>crc bad on</code>，然后看报文监视器里的错误帧。</p></div>' +
@@ -8420,7 +8603,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.2 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.3 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8572,7 +8755,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.5.2</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.5.3</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
