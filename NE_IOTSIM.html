@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.6.0 (串口服务器多模式与主站配置重构版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.6.1 (轮询通路修正版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -2852,8 +2852,39 @@ function answer(master, medium, fr, job, reqPkt) {
 
   /* 主站配了目标设备就只认它：真实主站不会"随便找一台同地址的从站"通信 */
   let targetDev = null;
-  /* 网口设备清单优先：真实主站是按"设备表"里的 IP:端口 去找从站的，可以挂多台串口服务器 */
-  if (medium === 'tcp' && master.cfg) {
+  /* 轮询任务带了「通路」就按它走：这是区分"485 上的从站1"和"串口服务器后面的从站1"的唯一依据 */
+  const jobRoute = job && job.route;
+  if (master.cfg && jobRoute) {
+    if (jobRoute === 'local') {
+      if (medium === 'tcp') {
+        logPkt({ dir: 'RX', medium, src: '—', srcId: '', dst: master.name, dstId: master.id,
+          hex: 'TIMEOUT', fields: [], ok: false, desc: '通路与链路不一致',
+          status: 'err', job: clone(job),
+          note: '这条轮询指定的通路是「本机 485」，但请求发到了以太网。把链路改成 RTU，或把通路改成对应的网口设备。' });
+        master.state.err++; return;
+      }
+      targetDev = null;   /* 只在本机 485 总线找 */
+    } else {
+      const rd = byId(jobRoute) || S.devices.find(x => x.name === jobRoute);
+      if (!rd) {
+        logPkt({ dir: 'RX', medium, src: '—', srcId: '', dst: master.name, dstId: master.id,
+          hex: 'TIMEOUT', fields: [], ok: false, desc: '通路设备不存在',
+          status: 'err', job: clone(job),
+          note: '这条轮询指定的通路「' + jobRoute + '」已被删除。到配置抽屉重新选择，或把它加回「网口设备」表。' });
+        master.state.err++; return;
+      }
+      targetDev = rd;
+      if (!linked(master, rd)) {
+        logPkt({ dir: 'RX', medium, src: '—', srcId: '', dst: master.name, dstId: master.id,
+          hex: 'TIMEOUT', fields: [], ok: false, desc: '通路设备不可达',
+          status: 'err', job: clone(job),
+          note: '主站到 ' + rd.name + ' 的链路不通：检查网线是否接到同一台交换机。' });
+        master.state.err++; return;
+      }
+    }
+  }
+  /* 没指定通路时：网口设备清单优先，真实主站是按"设备表"里的 IP:端口 去找从站的 */
+  if (!jobRoute && medium === 'tcp' && master.cfg) {
     const list = (master.cfg.tcpDevs || []).filter(t => t && t.devId);
     if (list.length) {
       let pick = list[0];
@@ -4976,6 +5007,17 @@ function runCmd(line) {
     const j = { slave: Number(a[1]), start: n >= 40001 ? n - 40001 : n, qty: Number(a[3]) || 1, func: 3, every: 1500 };
     const ei = a.indexOf('every'); if (ei > 0) j.every = Math.max(200, Number(a[ei + 1]) || 1500);
     j.via = a.includes('tcp') ? 'tcp' : 'rtu';
+    /* poll ... via SERIAL-01 —— 指明经哪台串口服务器/网关，解决"两条链路都有从站1"的歧义 */
+    const vi = a.indexOf('via');
+    if (vi > 0 && a[vi + 1]) {
+      const nm = a[vi + 1];
+      if (nm === 'local') { j.route = 'local'; j.via = 'rtu'; }
+      else {
+        const rd = S.devices.find(x => x.name === nm || x.id === nm);
+        if (!rd) { termPrint('找不到设备：' + nm, 'err'); return null; }
+        j.route = rd.id; j.via = 'tcp';
+      }
+    }
     if (j.slave < 1 || j.slave > 247) { termPrint('从站地址应为 1~247', 'err'); return null; }
     return j;
   };
@@ -4990,7 +5032,11 @@ function runCmd(line) {
     }
     const j = jobFrom(3); if (!j) return;
     d.cfg.polls.push(j);
-    termPrint('已添加轮询：从站 ' + j.slave + '，400' + String(j.start + 1).padStart(2, '0') + ' ×' + j.qty + '，每 ' + j.every + 'ms，' + (j.via === 'tcp' ? 'Modbus TCP' : 'Modbus RTU'), 'ok');
+    const routeName = j.route
+      ? (j.route === 'local' ? '本机 485' : ((byId(j.route) || {}).name || j.route))
+      : (j.via === 'tcp' ? '网口设备（默认）' : '本机 485');
+    termPrint('已添加轮询：从站 ' + j.slave + '，400' + String(j.start + 1).padStart(2, '0') + ' ×' + j.qty +
+      '，每 ' + j.every + 'ms，通路 ' + routeName, 'ok');
     if (!S.sim.running) { S.sim.running = true; syncClock(); }
     renderAll(); save(); return;
   }
@@ -5424,6 +5470,13 @@ function cfgTable(key, cols, rows) {
     '<thead><tr>' + head + '</tr></thead><tbody>' + body +
     '</tbody></table><button class="btn sm cfg-add" data-tbl="' + key + '">＋ 添加一行</button></div>';
 }
+/* 轮询任务的通路名，显示在轮询行上 */
+function routeLabel(p) {
+  if (!p || !p.route) return p && p.via === 'tcp' ? '网口（默认）' : '本机 485';
+  if (p.route === 'local') return '本机 485';
+  const d = byId(p.route) || S.devices.find(x => x.name === p.route);
+  return d ? d.name : (p.route + '（已失效）');
+}
 /* 变量「通路」的可选项：只列主站网口设备表里登记过的 */
 function routeOptions(d) {
   const opts = [['', '自动'], ['local', '本机 485']];
@@ -5828,8 +5881,8 @@ function cfgSchema(d) {
     const rows = polls.length
       ? polls.map((p, i) => '<div class="cfg-poll-row">' +
           '<span class="pi">#' + (i + 1) + '</span>' +
-          '<span class="pv">从站 ' + esc(p.slave) + ' · 400' + String(Number(p.start) + 1).padStart(2, '0') +
-          ' ×' + (p.qty || 1) + ' · 每 ' + (p.every || 1500) + 'ms · ' + (p.via === 'tcp' ? 'TCP' : 'RTU') + '</span>' +
+          '<span class="pv">' + esc(routeLabel(p)) + ' · 从站 ' + esc(p.slave) + ' · 400' +
+          String(Number(p.start) + 1).padStart(2, '0') + ' ×' + (p.qty || 1) + ' · 每 ' + (p.every || 1500) + 'ms</span>' +
           '<button class="btn sm" data-pollrun="' + i + '">读一次</button>' +
           '<button class="btn sm danger" data-polldel="' + i + '">删除</button>' +
           '</div>').join('')
@@ -5841,7 +5894,12 @@ function cfgSchema(d) {
         '<input id="pollStart" placeholder="起始 40001" inputmode="numeric" />' +
         '<input id="pollQty" placeholder="数量 1" inputmode="numeric" />' +
         '<input id="pollEvery" placeholder="周期 ms 1500" inputmode="numeric" />' +
-        '<select id="pollVia" title="链路：RS485 用 RTU，以太网用 TCP"><option value="rtu">RTU（485）</option><option value="tcp">TCP（以太网）</option></select>' +
+        '<select id="pollVia" title="通路：走哪条链路去找这个从站地址">' +
+          '<option value="local">本机 485</option>' +
+          (d.cfg.tcpDevs || []).filter(t => t && t.devId).map(t => {
+            const dv = byId(t.devId) || S.devices.find(x => x.name === t.devId);
+            return dv ? '<option value="' + esc(dv.id) + '">' + esc(dv.name + (t.note ? ' · ' + t.note : '')) + '</option>' : '';
+          }).join('') + '</select>' +
         '<button class="btn sm" id="pollAdd">添加轮询</button>' +
         (polls.length ? '<button class="btn sm danger" id="pollClearAll">全部清空</button>' : '') +
         '</div>',
@@ -5967,16 +6025,18 @@ function bindCfgRegs(d) {
     const startRaw = Number((document.getElementById('pollStart') || {}).value) || 40001;
     const qty = Number((document.getElementById('pollQty') || {}).value) || 1;
     const every = Number((document.getElementById('pollEvery') || {}).value) || 1500;
-    const via = (document.getElementById('pollVia') || {}).value || 'rtu';
+    const routeVal = (document.getElementById('pollVia') || {}).value || 'local';
     if (!Number.isFinite(slave) || slave < 1 || slave > 247) return toast('从站地址应为 1–247');
     d.cfg.polls = d.cfg.polls || [];
     d.cfg.polls.push({
       slave, start: startRaw >= 40001 ? startRaw - 40001 : startRaw,
       qty: Math.max(1, Math.min(125, qty)), func: 3,
-      every: Math.max(200, every), via
+      every: Math.max(200, every),
+      route: routeVal, via: routeVal === 'local' ? 'rtu' : 'tcp'
     });
     if (typeof S !== 'undefined' && S.sim && !S.sim.running) { S.sim.running = true; if (typeof syncClock === 'function') syncClock(); }
-    applyCfgChange(d); renderConfig(); toast('已添加轮询：从站 ' + slave);
+    applyCfgChange(d); renderConfig();
+    toast('已添加轮询：' + (routeVal === 'local' ? '本机 485' : ((byId(routeVal) || {}).name || routeVal)) + ' · 从站 ' + slave);
   };
   document.querySelectorAll('[data-polldel]').forEach(btn => {
     btn.onclick = () => {
@@ -9137,7 +9197,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.6.0'];
+  const lines = ['@project NE_IOTSIM v1.6.1'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(stripRuntime(d.cfg)), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -9145,7 +9205,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.6.0', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.6.1', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* 规则命中统计是运行态 */
@@ -9333,7 +9393,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.0 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.1 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -9485,7 +9545,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.6.0</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.6.1</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
