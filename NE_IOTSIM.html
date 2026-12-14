@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.5.5 (变量线性换算版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
+  版本：v1.6.0 (串口服务器多模式与主站配置重构版 · CoAP + BACnet + NB-IoT + 移动端打磨 + 文档)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -1924,6 +1924,28 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
 .pg-scale .hint2{font-size:10px;color:var(--cy);line-height:1.5;margin-top:2px}
 .pg-scale .hint2.dim{color:var(--tx3);font-size:9.5px}
 
+.pg-dev-row .chtag{font-style:normal;font-size:9px;color:var(--cy);border:1px solid var(--line);border-radius:3px;padding:0 3px;margin-left:4px;vertical-align:1px}
+
+/* 配置组标题旁的「?」字段说明 */
+.cfg-q{width:16px;height:16px;border-radius:50%;border:1px solid var(--line);background:transparent;
+  color:var(--tx3);font-size:10px;line-height:1;cursor:pointer;padding:0;margin-left:6px;vertical-align:1px}
+.cfg-q:hover{color:var(--cy);border-color:var(--cy)}
+.cfg-qbody{border:1px solid var(--line);border-radius:6px;background:var(--bg3);padding:8px 10px;margin-bottom:10px}
+.cfg-qbody .qrow{display:flex;gap:8px;font-size:10.5px;line-height:1.6;margin-bottom:3px}
+.cfg-qbody .qrow b{flex:0 0 78px;color:var(--tx2);font-weight:600}
+.cfg-qbody .qrow span{flex:1;color:var(--tx3)}
+
+/* 列宽固定的表格（如主站网口设备）：IP 要整段可见 */
+.cfg-table.fixed{table-layout:fixed}
+.cfg-table.fixed td input{min-width:0}
+
+/* 表格里的下拉：必须受列宽约束，否则内容会把相邻列挤扁 */
+.cfg-table select{
+  width:100%;min-width:0;background:var(--bg3);border:1px solid transparent;border-radius:4px;
+  color:var(--tx);font-size:11px;padding:4px 3px;
+}
+.cfg-table select:focus{border-color:var(--cy);outline:none}
+
 </style>
 </head>
 <body>
@@ -2144,7 +2166,11 @@ const DEFS = {
     name: 'Modbus 主站', kind: 'master', icon: 'ic-pc', model: 'RS485 / 以太网',
     ports: [{ n: 'A', t: 'rs485' }, { n: 'B', t: 'rs485' }, { n: 'ETH', t: 'eth' }],
     role: 'master',
-    cfg: { baud: 9600, parity: 'N', ip: '192.168.1.100', polls: [], vars: [] }, regs: {}, note: '双击打开控制台用 poll 命令轮询；在配置抽屉里定义变量映射'
+    cfg: { baud: 9600, parity: 'N', databits: 8, stopbits: 1,
+      ip: '192.168.1.100', port: 502,
+      tcpDevs: [],             /* 网口设备清单：可挂多个串口服务器 / TCP 从站，每项 {devId, ip, port, unit} */
+      targetId: '', polls: [], vars: [] },
+    regs: {}, note: '双击打开控制台用 poll 命令轮询；配置抽屉里分「RS485 口」和「网口设备」两块'
   },
   plc: {
     name: '通用 PLC', kind: 'plc', icon: 'ic-plc', model: 'S7 / FX / 汇川 通用型',
@@ -2161,9 +2187,23 @@ const DEFS = {
       { n: 'ETH', t: 'eth' }, { n: 'PWR', t: 'pin' }, { n: 'GND', t: 'gnd' }
     ],
     role: 'serialgw',
-    cfg: { ip: '192.168.1.50', port: 502, baud: 9600, parity: 'N' },
+    cfg: { ip: '192.168.1.50', port: 502, baud: 9600, parity: 'N',
+      mode: 'mbgateway',        /* 网络角色：mbgateway 网关 / transparent 透传 / mqttclient MQTT 客户端 */
+      gwMode: 'simple',         /* 应用层：simple 简单转换 / multimaster 多主机 / store 存储型 */
+      cacheMs: 2000,            /* 存储型网关的缓存刷新周期 */
+      clientTarget: '',         /* TCP Client 模式要连的数据服务器 */
+      mqtt: { topic: 'serial/{addr}/40001', every: 2000, qos: 0 } },
     regs: {},
     note: '把 RS485 上的 RTU 从站映射到 TCP：主站按 IP:端口 访问，设备内部自动 TCP↔RTU 转换'
+  },
+  tcpServer: {
+    name: 'TCP 数据服务器', short: '数据服务器', kind: 'tcpServer', icon: 'ic-server',
+    model: 'TCP Server · 接收设备主动上报',
+    ports: [{ n: 'ETH', t: 'eth' }, { n: 'PWR', t: 'pin' }, { n: 'GND', t: 'gnd' }],
+    role: 'tcpserver',
+    cfg: { ip: '192.168.1.200', port: 6000 },
+    regs: {},
+    note: '监听端口等设备主动连上来；串口服务器工作模式选 TCP Client 时连它，方向与 TCP Server 相反'
   },
   gateway: {
     name: '边缘协议网关', kind: 'gateway', icon: 'ic-gw', model: 'RS485 ↔ 以太网',
@@ -2421,7 +2461,7 @@ const PALETTE = [
   { g: '传感器', items: ['thermo', 'meter', 'tempTx', 'pressTx', 'levelTx', 'lightTx', 'co2Tx'] },
   { g: '开关量与执行', items: ['sw', 'lamp', 'di', 'dout', 'relay', 'ao', 'psu'] },
   { g: '采集与主控', items: ['ai', 'ai4', 'master', 'plc', 'node', 'gateway', 'opcClient', 'bacnetClient', 'coapNode'] },
-  { g: '通信与网络', items: ['switch', 'serialSrv', 'loraGw', 'nbiotBS', 'loraNode', 'nbiotNode'] },
+  { g: '通信与网络', items: ['switch', 'serialSrv', 'tcpServer', 'loraGw', 'nbiotBS', 'loraNode', 'nbiotNode'] },
   { g: '平台服务', items: ['broker', 'rule', 'opcServer', 'loraServer', 'coapServer', 'bacnetDev'] },
   { g: '应用展示', items: ['dash', 'hmi'] }
 ];
@@ -2573,14 +2613,16 @@ function wireLive(w) {
     if (DEFS[d.type].kind === 'io' && d.state.ch && d.state.ch.some(c => c && c.ok)) return true;
     /* 2) 开关量回路：通断本身就是信号 */
     if (['switch', 'lamp', 'di', 'dout'].includes(DEFS[d.type].kind)) return true;
-    /* 3) 通信链路（RS485 / 以太网 / LoRa / NB）：最近 2.5 秒内收发过报文就算有数据在流动。
-       只对通信端口生效 —— 否则电源线也会跟着动。
-       少了这一条，Modbus 从站与主站之间的 485 线永远不会流动（之前只判了模拟量与开关量） */
+    /* 3) 通信线：按这条线自己的介质判断最近 2.5 秒有没有流量。
+       485 线只看 RTU 报文，以太网线只看以太网类报文 —— 两者不能互相"借光"。
+       电源线不参与（它不是数据通道） */
     const pt = portType(d, end.p);
-    if (['rs485', 'eth', 'lora', 'nb'].includes(pt)) {
-      const st = d.state || {};
-      const lastAct = Math.max(st.lastRx || 0, st.lastTx || 0, st.lastData || 0);
-      if (lastAct > 0 && S.sim.t - lastAct < 2500) return true;
+    const st = d.state || {};
+    if (pt === 'rs485') {
+      if (st.lastRtu > 0 && S.sim.t - st.lastRtu < 2500) return true;
+    } else if (pt === 'eth' || pt === 'lora' || pt === 'nb') {
+      const lastEth = Math.max(st.lastEth || 0, st.lastData || 0);
+      if (lastEth > 0 && S.sim.t - lastEth < 2500) return true;
     }
   }
   return false;
@@ -2739,6 +2781,13 @@ const FN_NAME = { 1: '读线圈', 2: '读离散输入', 3: '读保持寄存器',
 function logPkt(o) {
   S.packets.push(Object.assign({ id: S.nextId++, t: S.sim.t, status: 'ok' }, o));
   if (S.packets.length > MAX_PKTS) S.packets.splice(0, S.packets.length - MAX_PKTS);
+  /* 按介质给两端设备打时间：485 上有报文不代表以太网也在通信，反之亦然。
+     连线动画靠这个区分，避免"主站有 TCP 报文，它的 485 线也跟着动" */
+  const bus = o.medium === 'rtu' ? 'lastRtu' : 'lastEth';
+  for (const id of [o.srcId, o.dstId]) {
+    const dv = id && byId(id);
+    if (dv) { dv.state = dv.state || {}; dv.state[bus] = S.sim.t; }
+  }
   return S.packets[S.packets.length - 1];
 }
 /* IP:端口 字符串：客户端用临时端口，服务端用配置端口 */
@@ -2800,27 +2849,116 @@ function answer(master, medium, fr, job, reqPkt) {
   const port = medium === 'rtu' ? 'A' : 'ETH';
   const net = segment(master, port, medium === 'rtu' ? 'rs485' : 'eth');
   let target = null, viaSrv = null;
-  for (const d of net) {
-    const role = DEFS[d.type].role;
-    if ((role === 'slave' || role === 'both') && Number(d.cfg.addr) === Number(fr.slave)) { target = d; break; }
-  }
-  /* TCP 直连不到时，尝试经串口服务器转到它后面的 RS485 总线 */
-  if (!target && medium === 'tcp') {
-    const srv = net.find(d => DEFS[d.type].role === 'serialgw');
-    if (srv) {
-      const rtuSide = segment(srv, 'A', 'rs485');
-      const t2 = rtuSide.find(d => {
-        const r = DEFS[d.type].role;
-        return (r === 'slave' || r === 'both') && Number(d.cfg.addr) === Number(fr.slave);
-      });
-      if (t2) { target = t2; viaSrv = srv; }
+
+  /* 主站配了目标设备就只认它：真实主站不会"随便找一台同地址的从站"通信 */
+  let targetDev = null;
+  /* 网口设备清单优先：真实主站是按"设备表"里的 IP:端口 去找从站的，可以挂多台串口服务器 */
+  if (medium === 'tcp' && master.cfg) {
+    const list = (master.cfg.tcpDevs || []).filter(t => t && t.devId);
+    if (list.length) {
+      let pick = list[0];
+      if (job && job.targetDevId) {
+        const hit = list.find(t => t.devId === job.targetDevId) ||
+          list.find(t => { const dv = byId(t.devId); return dv && dv.name === job.targetDevId; });
+        if (!hit) {
+          logPkt({ dir: 'RX', medium, src: '—', srcId: '', dst: master.name, dstId: master.id,
+            hex: 'TIMEOUT', fields: [], ok: false, desc: '指定的网口设备不在清单里',
+            status: 'err', job: clone(job),
+            note: '这条轮询指定了 ' + job.targetDevId + '，但主站的「网口设备」表里没有它。到配置抽屉补上这一行，或改成清单里的设备。' });
+          master.state.err++; return;
+        }
+        pick = hit;
+      }
+      const cand = pick ? (byId(pick.devId) || S.devices.find(x => x.name === pick.devId)) : null;
+      if (cand) targetDev = cand;
+      else {
+        logPkt({ dir: 'RX', medium, src: '—', srcId: '', dst: master.name, dstId: master.id,
+          hex: 'TIMEOUT', fields: [], ok: false, desc: '网口设备不在线',
+          status: 'err', job: clone(job),
+          note: '主站「网口设备」表里登记的 ' + pick.devId + ' 在画布上找不到：检查设备是否被删除，或改填设备名/编号。' });
+        master.state.err++; return;
+      }
     }
+  }
+  if (!targetDev && master.cfg && master.cfg.targetId) {
+    targetDev = byId(master.cfg.targetId);
+    if (!targetDev) {
+      logPkt({ dir: 'RX', medium, src: '—', srcId: '', dst: master.name, dstId: master.id,
+        hex: 'TIMEOUT', fields: [], ok: false, desc: '目标设备不存在',
+        status: 'err', job: clone(job),
+        note: '主站配置的目标设备已被删除：请到配置抽屉重新选择，或清空「目标设备」改回自动匹配。' });
+      master.state.err++; return;
+    }
+    if (!linked(master, targetDev)) {
+      logPkt({ dir: 'RX', medium, src: '—', srcId: '', dst: master.name, dstId: master.id,
+        hex: 'TIMEOUT', fields: [], ok: false, desc: '目标设备不可达',
+        status: 'err', job: clone(job),
+        note: '主站配置的目标设备是 ' + targetDev.name + '，但当前链路到不了它：检查网线是否接到同一台交换机。' });
+      master.state.err++; return;
+    }
+  }
+
+  const addrHit = d => {
+    const r = DEFS[d.type].role;
+    return (r === 'slave' || r === 'both') && Number(d.cfg.addr) === Number(fr.slave);
+  };
+  if (targetDev) {
+    /* 目标本身是从站：直接命中；目标是串口服务器 / 网关：去它的 485 总线找 */
+    if (addrHit(targetDev)) target = targetDev;
+    else if (['serialgw', 'both'].includes(DEFS[targetDev.type].role)) {
+      const side = segment(targetDev, 'A', 'rs485');
+      const t2 = side.find(addrHit);
+      if (t2) { target = t2; viaSrv = DEFS[targetDev.type].role === 'serialgw' ? targetDev : null; }
+    }
+  } else {
+    for (const d of net) { if (addrHit(d)) { target = d; break; } }
+    /* 没有直连从站时，尝试经串口服务器转到它后面的 RS485 总线 */
+    if (!target && medium === 'tcp') {
+      const srv = net.find(d => DEFS[d.type].role === 'serialgw');
+      if (srv) {
+        const side = segment(srv, 'A', 'rs485').filter(d => ['slave', 'both'].includes(DEFS[d.type].role));
+        /* 两种模式最终都由"地址匹配的从站"应答，差别在谁收到了帧：
+           网关模式按单元 ID 精确投递，其他从站看不到；
+           透传模式把字节原样放到总线上，所有从站都收到，地址不对的自行丢弃。 */
+        const t2 = side.find(addrHit);
+        if (srv.cfg.mode === 'transparent') {
+          for (const sv of side) {
+            if (!addrHit(sv)) {
+              sv.state = sv.state || {};
+              sv.state.foreignFrames = (sv.state.foreignFrames || 0) + 1;
+            }
+          }
+        }
+        if (t2) { target = t2; viaSrv = srv; }
+      }
+    }
+  }
+
+  /* 串口服务器没上电就不能转发：它是需要 24V 的有源设备 */
+  if (viaSrv && !powered(viaSrv)) {
+    logPkt({ dir: 'RX', medium, src: '—', srcId: viaSrv.id, dst: master.name, dstId: master.id,
+      hex: 'TIMEOUT', fields: [], ok: false, desc: '无应答（串口服务器未供电）',
+      status: 'err', job: clone(job),
+      note: viaSrv.name + ' 只做了协议转换，本身是有源设备：PWR 接 +24V、GND 回到电源地才会转发。断电时 TCP 侧只能超时。' });
+    master.state.err++; viaSrv.state.err++;
+    return;
+  }
+  /* 串口服务器模式差异写进报文备注，学生在报文里就能看出两种模式的分别 */
+  if (viaSrv && reqPkt && viaSrv.cfg.mode === 'transparent') {
+    reqPkt.note = (reqPkt.note ? reqPkt.note + ' ' : '') +
+      '透传模式：字节原样下发到 RS485，总线上所有从站都收到了这一帧，只有地址匹配的会应答、其余自行丢弃。' +
+      '网关模式不会这样广播 —— 它按单元 ID 精确投递。';
   }
   /* TCP 报文补上源 / 目的 IP:端口，让 MBAP 之外的链路信息也能看见 */
   if (medium === 'tcp' && reqPkt) {
     reqPkt.srcAddr = ipPort(master, true);
     reqPkt.dstAddr = viaSrv ? ipPort(viaSrv, false) : (target ? ipPort(target, false) : '');
     reqPkt.viaSrv = viaSrv ? viaSrv.name : '';
+    if (!master.cfg.targetId) {
+      reqPkt.note = (reqPkt.note ? reqPkt.note + ' ' : '') +
+        '主站未指定目标设备，按同网段自动匹配到 ' + (viaSrv ? viaSrv.name : (target ? target.name : '—')) +
+        '。在配置抽屉里设定「目标设备」才是真实主站的做法。';
+    }
   }
   if (!target) {
     logPkt({ dir: 'RX', medium, src: '—', srcId: '', dst: master.name, dstId: master.id,
@@ -2861,15 +2999,40 @@ function answer(master, medium, fr, job, reqPkt) {
     master.state.err++; return;
   }
 
+  /* 存储型网关：主站读的是网关缓存，**不走 RS485 往返**，所以没有 RTU 段报文 */
+  let storeHit = null;
+  if (viaSrv && viaSrv.cfg.gwMode === 'store') {
+    const c = (viaSrv.state.cache || {})[target.cfg.addr];
+    if (c) storeHit = c;
+  }
+  /* 多主机模式：网关串行服务多个主站，后到的请求要排队 */
+  let queueNote = '';
+  if (viaSrv && viaSrv.cfg.gwMode === 'multimaster') {
+    /* 一次 RTU 往返在 9600bps 下约 50~60ms；两条请求挨得太近就要排队，
+       因为 RS485 是半双工，同一时刻只能有一个主站占用总线 */
+    const BUS_MS = 60;
+    const gap = S.sim.t - (viaSrv.state.lastReqAt == null ? -1e9 : viaSrv.state.lastReqAt);
+    if (gap < BUS_MS) {
+      viaSrv.state.queued = (viaSrv.state.queued || 0) + 1;
+      queueNote = '多主机模式：网关正被其他主站占用，本帧排队 ' + Math.round(BUS_MS - gap) +
+        ' ms 后才处理（RS485 半双工，同一刻只能有一个主站说话）。';
+    }
+    viaSrv.state.lastReqAt = S.sim.t;
+  }
   /* 经串口服务器：先在 RS485 侧记一条转发帧，形成 TCP→RTU 的对照 */
-  if (viaSrv) logSerialHop(viaSrv, target, 'TX', fr.bytes, fr.slave);
+  if (viaSrv && !storeHit) logSerialHop(viaSrv, target, 'TX', fr.bytes, fr.slave);
 
   let resp, rxNote = '';
   if (fr.func === 3 || fr.func === 1) {
     const vals = [];
+    const srcRegs = storeHit ? storeHit.regs : target.regs;
     for (let i = 0; i < fr.qty; i++) {
       const a = fr.func === 3 ? (fr.start + i) : (fr.start + i + 1);
-      vals.push(fr.func === 3 ? (Number(target.regs[a + 40001]) || 0) : (Number(target.coils[a]) || 0));
+      vals.push(fr.func === 3 ? (Number(srcRegs[a + 40001]) || 0) : (Number(target.coils[a]) || 0));
+    }
+    if (storeHit) {
+      rxNote = '存储型网关：返回的是缓存值（采集于 ' + clock(storeHit.t) + '，滞后 ' +
+        Math.round(S.sim.t - storeHit.t) + ' ms），没有走 RS485 往返 —— 响应快，但数据可能是旧的。';
     }
     resp = rtuResp(fr.slave, fr.func, vals);
     target.state.val = vals.length ? vals[0] : null;
@@ -2893,7 +3056,7 @@ function answer(master, medium, fr, job, reqPkt) {
   if (!resp) return;
   let bytes = resp.bytes, parsed = parseRTU(resp.bytes);
   if (medium === 'tcp') { bytes = toTCP(resp, fr.slave, (S.nextId++ & 0xFFFF)); parsed = parseTCP(bytes); }
-  if (viaSrv) logSerialHop(viaSrv, target, 'RX', resp.bytes, fr.slave);
+  if (viaSrv && !storeHit) logSerialHop(viaSrv, target, 'RX', resp.bytes, fr.slave);
   logPkt({ dir: 'RX', medium, src: viaSrv ? viaSrv.name : target.name, srcId: viaSrv ? viaSrv.id : target.id,
     dst: master.name, dstId: master.id,
     hex: hex(bytes), fields: parsed.fields, ok: parsed.ok, desc: parsed.desc,
@@ -2901,13 +3064,98 @@ function answer(master, medium, fr, job, reqPkt) {
     dstAddr: medium === 'tcp' ? ipPort(master, true) : '',
     viaSrv: viaSrv ? viaSrv.name : '',
     status: 'ok', job: clone(job),
-    note: rxNote || (viaSrv
+    note: [rxNote, queueNote].filter(Boolean).join(' ') || (viaSrv
       ? '经 ' + viaSrv.name + ' 转换：RS485 上的 RTU 应答被封装成 TCP 返回主站'
       : ('从站 ' + target.name + '：' + parsed.desc)) });
   target.state.lastRx = S.sim.t; target.state.rx = (target.state.rx || 0) + 1; target.state.ok++;
   master.state.lastRx = S.sim.t; master.state.rx = (master.state.rx || 0) + 1;
   registerSample(target);
   refreshCardsSoft();
+}
+
+/* 串口服务器的附加行为：存储型网关周期缓存、MQTT 客户端模式周期上报 */
+function serialGatewayTick() {
+  for (const d of S.devices) {
+    if (DEFS[d.type].role !== 'serialgw') continue;
+    if (!powered(d)) continue;                       /* 断电不工作 */
+    const side = segment(d, 'A', 'rs485').filter(x => ['slave', 'both'].includes(DEFS[x.type].role));
+
+    /* 存储型：把 485 从站的寄存器快照到本地缓存，主站读的是缓存而不是实时值 */
+    if (d.cfg.gwMode === 'store') {
+      const every = Math.max(300, Number(d.cfg.cacheMs) || 2000);
+      if (S.sim.t - (d.state.cacheAt || 0) >= every) {
+        d.state.cacheAt = S.sim.t;
+        d.state.cache = {};
+        for (const sv of side) {
+          if (!powered(sv)) continue;
+          d.state.cache[sv.cfg.addr] = { regs: clone(sv.regs || {}), t: S.sim.t };
+        }
+        d.state.cacheSamples = (d.state.cacheSamples || 0) + 1;
+      }
+    }
+
+    /* TCP Client 模式：主动连数据服务器，再周期把 485 数据推上去 */
+    if (d.cfg.mode === 'tcpclient') {
+      const srvDev = byId(d.cfg.clientTarget) ||
+        segment(d, 'ETH', 'eth').find(x => DEFS[x.type].role === 'tcpserver');
+      if (!srvDev) {
+        if (!d.state.clientErr) {
+          d.state.clientErr = true;
+          logPkt({ dir: 'TX', medium: 'tcp', src: d.name, srcId: d.id, dst: '—', hex: 'TIMEOUT',
+            fields: [], ok: false, desc: 'TCP 连接失败（没有数据服务器）', status: 'err',
+            note: 'TCP Client 模式要主动连一台 TCP 数据服务器：在配置抽屉里指定目标，或把服务器接到同一台交换机。' });
+        }
+        continue;
+      }
+      d.state.clientErr = false;
+      if (!d.state.linkUp) {
+        /* 连接由设备主动发起 —— 这正是和 TCP Server 模式的区别 */
+        logPkt({ dir: 'TX', medium: 'tcp', src: d.name, srcId: d.id, dst: srvDev.name, dstId: srvDev.id,
+          hex: 'SYN', fields: [{ name: '连接', bytes: '—', val: 'SYN', desc: '设备主动发起连接' }],
+          ok: true, desc: 'TCP 连接请求 → ' + ipPort(srvDev, false), status: 'ok',
+          note: 'TCP Client 模式：连接方向由串口服务器发起。TCP Server 模式则相反，等主站来连。' });
+        logPkt({ dir: 'RX', medium: 'tcp', src: srvDev.name, srcId: srvDev.id, dst: d.name, dstId: d.id,
+          hex: 'SYN-ACK', fields: [{ name: '连接', bytes: '—', val: 'SYN-ACK', desc: '服务器接受' }],
+          ok: true, desc: 'TCP 连接已建立', status: 'ok' });
+        d.state.linkUp = true;
+        d.state.linkAt = S.sim.t;
+      }
+      const every = Math.max(300, Number(d.cfg.mqtt && d.cfg.mqtt.every) || 2000);
+      if (S.sim.t - (d.state.pushAt || 0) >= every) {
+        d.state.pushAt = S.sim.t;
+        for (const sv of side) {
+          if (!powered(sv)) continue;
+          const v = (sv.regs || {})[40001];
+          if (v == null) continue;
+          logPkt({ dir: 'TX', medium: 'tcp', src: d.name, srcId: d.id, dst: srvDev.name, dstId: srvDev.id,
+            hex: hex([sv.cfg.addr, (v >> 8) & 255, v & 255]),
+            fields: [{ name: '从站', bytes: pad2(sv.cfg.addr), val: String(sv.cfg.addr), desc: 'RS485 上的地址' },
+                     { name: '40001', bytes: pad2((v >> 8) & 255) + ' ' + pad2(v & 255), val: String(v), desc: '寄存器值' }],
+            ok: true, desc: '数据上报 从站' + sv.cfg.addr + ' = ' + v, status: 'ok',
+            note: '串口服务器把 485 读数打包发到服务器，适用于 4G DTU 那类"设备主动上报"的场景。' });
+        }
+      }
+      continue;
+    }
+
+    /* MQTT 客户端模式：把 485 从站的读数周期发布到 Broker */
+    if (d.cfg.mode === 'mqttclient' && typeof mqttPub === 'function') {
+      const cfgM = d.cfg.mqtt || {};
+      const every = Math.max(300, Number(cfgM.every) || 2000);
+      if (S.sim.t - (d.state.mqAt || 0) < every) continue;
+      d.state.mqAt = S.sim.t;
+      const cs = (typeof mqttClientState === 'function') ? mqttClientState(d) : null;
+      if (cs && !cs.connected && typeof mqttConnect === 'function') mqttConnect(d);
+      for (const sv of side) {
+        if (!powered(sv)) continue;
+        const v = (sv.regs || {})[40001];
+        if (v == null) continue;
+        const tpl = cfgM.topic || 'serial/{addr}/40001';
+        const topic = tpl.replace(/\{addr\}/g, String(sv.cfg.addr)).replace(/\{reg\}/g, '40001');
+        mqttPub(d, topic, String(v), cfgM.qos || 0, false, true);
+      }
+    }
+  }
 }
 
 /* ---------------- 传感器采样 ---------------- */
@@ -3092,47 +3340,58 @@ function linked(a, b) {
   if (!a || !b) return false;
   if (a.id === b.id) return true;
   const pa = DEFS[a.type].ports || [], pb = DEFS[b.type].ports || [];
-  if (pa.some(p => p.t === 'eth') && pb.some(p => p.t === 'eth')) {
-    const net = segment(a, 'ETH', 'eth');
-    if (net.includes(b)) return true;
-    for (const srv of net) {
-      if (DEFS[srv.type].role === 'serialgw' && segment(srv, 'A', 'rs485').includes(b)) return true;
+  const aEth = pa.some(p => p.t === 'eth'), bEth = pb.some(p => p.t === 'eth');
+  const a485 = pa.some(p => p.t === 'rs485'), b485 = pb.some(p => p.t === 'rs485');
+
+  /* 以太网 ↔ 以太网：同一网段 */
+  if (aEth && bEth && segment(a, 'ETH', 'eth').includes(b)) return true;
+
+  /* 以太网 ↔ RS485：必须经过串口服务器 / 网关转接（现场总线挂在网关后面）*/
+  const viaGateway = (ethSide, rtuSide) => {
+    const net = segment(ethSide, 'ETH', 'eth');
+    for (const g of net) {
+      const r = DEFS[g.type].role;
+      if (!['serialgw', 'both'].includes(r)) continue;
+      if (segment(g, 'A', 'rs485').includes(rtuSide)) return true;
     }
-  }
-  if (pa.some(p => p.t === 'rs485') && pb.some(p => p.t === 'rs485')) {
-    if (segment(a, 'A', 'rs485').includes(b)) return true;
-  }
+    return false;
+  };
+  if (aEth && b485 && viaGateway(a, b)) return true;
+  if (bEth && a485 && viaGateway(b, a)) return true;
+
+  /* RS485 ↔ RS485：同一条现场总线 */
+  if (a485 && b485 && segment(a, 'A', 'rs485').includes(b)) return true;
+
   return false;
 }
-/* 控制端能否操作某台设备：直连，或经同网段的采集设备（主站 / PLC / 网关）转到 485 总线 */
-function canControl(consumer, target) {
-  if (!consumer || !target) return false;
-  if (linked(consumer, target)) return true;
-  const pa = DEFS[consumer.type].ports || [];
-  if (!pa.some(p => p.t === 'eth')) return false;
-  for (const mid of segment(consumer, 'ETH', 'eth')) {
-    const role = DEFS[mid.type].role;
-    if (role === 'master' || role === 'both' || mid.type === 'plc') {
-      if (segment(mid, 'A', 'rs485').includes(target)) return true;
-    }
-  }
-  return false;
-}
-/* 设备是否已供电：有 PWR 端子的设备必须接 24V 且 GND 回到电源地 */
+/* 设备是否需要外部供电：只有带 "+" / PWR 端子的设备才检查，交换机/网关这类免供 */
 function powered(dev) {
   if (!dev) return false;
   const ps = DEFS[dev.type].ports || [];
   const pins = ps.filter(p => p.t === 'pin');
   if (!pins.length) return true;                       /* 不需要外部供电的设备 */
   const gnds = ps.filter(p => p.t === 'gnd');
-  /* 有 GND 端子的（如温湿度传感器）要求 24V + 共地；
+  /* 有 GND 端子的（如温湿度传感器、串口服务器）要求 24V + 共地；
      两线制变送器只有 "+" 与 "-"（信号兼供电），只要 "+" 接到 24V */
   const pwrOk = pins.some(p => has24V(dev, p.n));
   const gndOk = !gnds.length || gnds.some(p => grounded(dev.id, p.n));
   return pwrOk && gndOk;
 }
 
-/* 展示端能否读到某台设备的数据（MQTT 主题另行判断） */
+/* 控制类动作（写线圈 / 写模拟量输出）要求链路真的通：
+   平台侧设备要经以太网找到能下到 485 的网关 / 主站，再落到执行器 */
+function canControl(consumer, target) {
+  if (!consumer || !target) return false;
+  if (consumer.id === target.id) return false;
+  if (linked(consumer, target)) return true;
+  for (const mid of segment(consumer, 'ETH', 'eth')) {
+    const r = DEFS[mid.type].role;
+    if (!['master', 'both', 'plc', 'serialgw'].includes(r)) continue;
+    if (segment(mid, 'A', 'rs485').includes(target)) return true;
+  }
+  return false;
+}
+
 function canReach(consumer, srcDev) {
   if (!srcDev) return false;
   if (!consumer) return true;          /* 没有展示端（全局数据看板）不做链路限制 */
@@ -3185,6 +3444,7 @@ function seriesList(consumer) {
       if (r.has && consumer && consumer.id !== d.id && S.sim.running) {
         consumer.state = consumer.state || {};
         consumer.state.lastData = S.sim.t;
+        consumer.state.lastEth = S.sim.t;   /* 画面读数走以太网，网线该跟着动 */
       }
       out.push({
         id: d.id + ':var' + uid, devId: d.id,
@@ -3217,22 +3477,57 @@ function resolveVarSource(owner, v) {
     const d = byId(v.devId) || S.devices.find(x => x.name === v.devId);
     return d ? { dev: d } : { err: '设备ID无效' };
   }
+  let via = null;
+  const atAddr = x => Number((x.cfg || {}).addr) === Number(v.slave);
+  const isSlave = x => ['slave', 'both'].includes(DEFS[x.type].role);
+
+  /* 显式路由优先：真实组态里"设备名 = 通道 + 从站地址"，地址只在通道内唯一。
+     同一个 addr=1 在本机 485 和串口服务器后面各有一台，是两条不同的设备，必须能分开。 */
+  if (v.route && v.route !== 'auto') {
+    if (v.route === 'local') {
+      if (!owner) return { err: '未指定采集设备' };
+      const d = segment(owner, 'A', 'rs485').filter(isSlave).find(atAddr);
+      return d ? { dev: d, via: null } : { err: '本机 485 总线上找不到从站 ' + v.slave };
+    }
+    const gw = byId(v.route) || S.devices.find(x => x.name === v.route);
+    if (!gw) return { err: '指定的通路设备已删除' };
+    if (owner && !linked(owner, gw)) return { err: '主站到 ' + gw.name + ' 的链路不通' };
+    if (isSlave(gw) && atAddr(gw)) return { dev: gw, via: null };
+    const d = segment(gw, 'A', 'rs485').filter(isSlave).find(atAddr);
+    if (!d) return { err: gw.name + ' 的 485 总线上找不到从站 ' + v.slave };
+    return { dev: d, via: DEFS[gw.type].role === 'serialgw' ? gw : null };
+  }
+
   if (v.slave != null && v.slave !== '') {
-    /* 地址只在"这台采集设备自己的 485 总线"上有意义：
-       两台主站各自挂 addr=1 的从站是完全合法的，不能全局按地址抓第一台 */
+    /* 未指定路由：先在这台采集设备自己的 485 总线上找 */
     let pool = [];
     if (owner && DEFS[owner.type] && (DEFS[owner.type].ports || []).some(p => p.t === 'rs485')) {
-      pool = segment(owner, 'A', 'rs485').filter(x => ['slave', 'both'].includes(DEFS[x.type].role));
+      pool = segment(owner, 'A', 'rs485').filter(isSlave);
     }
-    let d = pool.find(x => Number((x.cfg || {}).addr) === Number(v.slave));
+    let d = pool.find(atAddr);
+    /* 不在这台设备的 485 上：现场总线可能挂在串口服务器 / 网关后面，
+       沿以太网找到那些网关，再在它们的 485 段里按地址找（TCP 转发的真实路径） */
+    if (!d && owner) {
+      const gws = S.devices.filter(x => {
+        const r = DEFS[x.type].role;
+        if (!['serialgw', 'both'].includes(r)) return false;
+        if (!(DEFS[x.type].ports || []).some(p => p.t === 'eth')) return false;
+        return linked(owner, x);
+      });
+      for (const g of gws) {
+        const cand = segment(g, 'A', 'rs485').filter(isSlave).find(atAddr);
+        if (cand && linked(owner, cand)) { d = cand; via = g; break; }
+      }
+    }
     if (!d) {
-      d = S.devices.find(x => Number((x.cfg || {}).addr) === Number(v.slave) &&
-        !['master', 'opcclient'].includes(DEFS[x.type].role));
+      d = S.devices.find(x => atAddr(x) && !['master', 'opcclient'].includes(DEFS[x.type].role) &&
+        (!owner || linked(owner, x)));
     }
-    return d ? { dev: d } : { err: '本机 485 总线上找不到从站 ' + v.slave };
+    return d ? { dev: d, via } : { err: '找不到从站 ' + v.slave + '（可在变量表里指定通路）' };
   }
   return { err: '未指定设备' };
 }
+
 /* 变量线性换算：优先用「原始段 → 工程段」的两点映射，没配就退回比例系数。
    例：原始 250~1050 对应 0~100，则 260 → 1.25 */
 function linearEng(raw, v) {
@@ -3244,6 +3539,16 @@ function linearEng(raw, v) {
   if (spanOk) return eMin + (Number(raw) - rMin) * (eMax - eMin) / (rMax - rMin);
   const scale = Number.isFinite(Number(v.scale)) && Number(v.scale) !== 0 ? Number(v.scale) : 1;
   return Number(raw) * scale;
+}
+/* 写入时把工程量反算回原始值（线性换算的逆运算） */
+function engToRaw(value, v) {
+  const rMin = Number(v.rawMin), rMax = Number(v.rawMax);
+  const eMin = Number(v.min), eMax = Number(v.max);
+  const spanOk = Number.isFinite(rMin) && Number.isFinite(rMax) && rMax !== rMin &&
+    Number.isFinite(eMin) && Number.isFinite(eMax) && eMax !== eMin;
+  if (spanOk) return Math.round(rMin + (Number(value) - eMin) * (rMax - rMin) / (eMax - eMin));
+  const scale = Number.isFinite(Number(v.scale)) && Number(v.scale) !== 0 ? Number(v.scale) : 1;
+  return Math.round(Number(value) / scale);
 }
 /* 换算说明，供界面显示"260 → 26.0"这类提示 */
 function linearNote(v, raw) {
@@ -3260,9 +3565,17 @@ function readVar(owner, v) {
   const key = String(Number(v.reg) || 40001);
   const r = resolveVarSource(owner, v);
   if (r.err) return { has: false, val: null, err: r.err, key, raw: null };
+  /* 直读走的是内存，但真机上断电的从站 / 网关卡在中间同样读不到。
+     这两项检查必须在读之前做，否则"已连通"却是陈旧值。 */
+  if (!powered(r.dev)) {
+    return { has: false, val: null, err: r.dev.name + ' 未供电', key, raw: null, dev: r.dev };
+  }
+  if (r.via && !powered(r.via)) {
+    return { has: false, val: null, err: r.via.name + ' 未供电（转发中断）', key, raw: null, dev: r.dev };
+  }
   const raw = (r.dev.regs || {})[key];
   const has = raw != null && Number.isFinite(Number(raw));
-  return { has, val: has ? linearEng(raw, v) : null, raw: has ? Number(raw) : null, dev: r.dev, key };
+  return { has, val: has ? linearEng(raw, v) : null, raw: has ? Number(raw) : null, dev: r.dev, via: r.via, key };
 }
 function sampleVars() {
   for (const d of S.devices) {
@@ -3357,6 +3670,7 @@ function tickSim(dt) {
   if (typeof gatewayAutoMap === 'function') gatewayAutoMap(dt);
   if (typeof coapAutoObserve === 'function') coapAutoObserve(dt);
   if (typeof nbAutoReport === 'function') nbAutoReport(dt);
+  serialGatewayTick();
   for (const d of S.devices) {
     if (DEFS[d.type].role !== 'master') continue;
     const polls = d.cfg.polls || [];
@@ -5078,14 +5392,48 @@ function cfgField(f) {
 }
 function cfgTable(key, cols, rows) {
   const head = cols.map(c => '<th>' + esc(c.label) + '</th>').join('') + '<th></th>';
+  /* 有列指定了宽度时用 colgroup 控制，IP 这类长字段才有足够空间 */
+  const hasW = cols.some(c => c.w);
+  /* 按列宽算出总宽：表格按这个宽度展开，超出抽屉就横向滚动，列不会被压扁 */
+  const totalW = cols.reduce((a, c) => a + (parseInt(c.w, 10) || 0), 0) + 26;
+  const colgroup = hasW
+    ? '<colgroup>' + cols.map(c => '<col style="width:' + (c.w || 'auto') + '">').join('') + '<col style="width:26px"></colgroup>'
+    : '';
+  const tw = hasW ? ' style="width:' + totalW + 'px;min-width:100%"' : '';
   const body = (rows || []).map((r, i) => '<tr data-i="' + i + '">' + cols.map(c => {
     /* ro: 只读列（运行态统计），只展示不参与编辑 */
     if (c.ro) return '<td class="cfg-ro">' + esc(c.fmt ? c.fmt(r[c.k]) : (r[c.k] == null ? '—' : r[c.k])) + '</td>';
+    /* select: 枚举列（如从站的通路选择）*/
+    if (c.type === 'select') {
+      const cur = r[c.k] == null ? '' : String(r[c.k]);
+      const opts = (typeof c.options === 'function' ? c.options() : c.options) || [];
+      /* 老数据可能存的是设备名而不是 id：补一项占位，别让下拉显示成空 */
+      if (cur && !opts.some(o => String(Array.isArray(o) ? o[0] : o) === cur)) {
+        opts.push([cur, cur + '（未匹配设备）']);
+      }
+      return '<td><select data-tbl="' + key + '" data-i="' + i + '" data-col="' + c.k + '">' +
+        opts.map(o => {
+          const val = Array.isArray(o) ? o[0] : o, lab = Array.isArray(o) ? o[1] : o;
+          return '<option value="' + esc(val) + '"' + (cur === String(val) ? ' selected' : '') + '>' + esc(lab) + '</option>';
+        }).join('') + '</select></td>';
+    }
     return '<td><input data-tbl="' + key + '" data-i="' + i + '" data-col="' + c.k + '" value="' +
       esc(r[c.k] == null ? '' : r[c.k]) + '" /></td>';
   }).join('') + '<td><button class="cfg-del" data-tbl="' + key + '" data-i="' + i + '" title="删除这一行">×</button></td></tr>').join('');
-  return '<div class="cfg-table-wrap"><table class="cfg-table"><thead><tr>' + head + '</tr></thead><tbody>' + body +
+  return '<div class="cfg-table-wrap"><table class="cfg-table' + (hasW ? ' fixed' : '') + '"' + tw + '>' + colgroup +
+    '<thead><tr>' + head + '</tr></thead><tbody>' + body +
     '</tbody></table><button class="btn sm cfg-add" data-tbl="' + key + '">＋ 添加一行</button></div>';
+}
+/* 变量「通路」的可选项：只列主站网口设备表里登记过的 */
+function routeOptions(d) {
+  const opts = [['', '自动'], ['local', '本机 485']];
+  (d.cfg.tcpDevs || []).forEach(t => {
+    if (!t || !t.devId) return;
+    const dev = byId(t.devId) || S.devices.find(x => x.name === t.devId);
+    if (!dev) return;
+    opts.push([dev.id, (t.note ? dev.name + ' · ' + t.note : dev.name)]);
+  });
+  return opts;
 }
 function cfgSchema(d) {
   const def = DEFS[d.type], G = [];
@@ -5103,10 +5451,12 @@ function cfgSchema(d) {
       ['opcServer', 'opcClient', 'coapServer', 'coapNode', 'bacnetDev', 'bacnetClient', 'nbiotBS'].includes(d.type)) {
     const f = [];
     if (d.cfg.addr != null) f.push(num('Modbus 从站地址', d.cfg, 'addr', { min: 1, max: 247, help: '同一 RS485 总线上必须唯一' }));
-    if (d.cfg.baud != null) f.push(sel('串口波特率', d.cfg, 'baud', BAUDS, { help: '主站与从站必须一致，否则只有 TX 没有应答' }));
+    if (d.cfg.baud != null) f.push(sel('波特率', d.cfg, 'baud', BAUDS, { help: '主站与从站必须一致，否则只有 TX 没有应答' }));
     if (d.cfg.parity != null) f.push(sel('校验位', d.cfg, 'parity', [['N', '无校验 N'], ['E', '偶校验 E'], ['O', '奇校验 O']]));
+    if (d.cfg.databits != null) f.push(sel('数据位', d.cfg, 'databits', [[8, '8 位'], [7, '7 位']], { help: 'Modbus RTU 固定 8 位，7 位仅用于少数老设备' }));
+    if (d.cfg.stopbits != null) f.push(sel('停止位', d.cfg, 'stopbits', [[1, '1 位'], [2, '2 位']]));
     if (d.cfg.sample != null) f.push(num('采样周期 ms', d.cfg, 'sample', { min: 100, step: 100 }));
-    if (f.length) G.push({ title: '串口 / 站址', fields: f });
+    if (f.length) G.push({ title: def.role === 'master' ? 'RS485 口（本机串口）' : '串口 / 站址', fields: f });
   }
 
   /* 以太网参数：IP / 端口 / 单元 ID，Modbus TCP 靠这三样定位从站 */
@@ -5117,10 +5467,46 @@ function cfgSchema(d) {
     ];
     if (d.cfg.port != null) f.push(num('端口', d.cfg, 'port', { min: 1, max: 65535, help: 'Modbus TCP 默认 502' }));
     if (isSlaveTcp) f.push(num('单元 ID', d.cfg, 'addr', { min: 1, max: 247, help: '等价于 RTU 的从站地址，TCP 帧里也要带' }));
+    if (def.role === 'serialgw') {
+      f.push(sel('工作模式', d.cfg, 'mode', [
+        ['mbgateway', 'TCP Server · Modbus 网关（按单元 ID 寻址）'],
+        ['transparent', 'TCP Server · 透传（不解析 Modbus）'],
+        ['mqttclient', 'MQTT Client（把 485 数据发到 Broker）'],
+        ['tcpclient', 'TCP Client（主动连数据服务器）']
+      ], { help: '网关：解析 MBAP 按单元 ID 找从站，最常用。透传：字节原样搬到 485，单元 ID 不起寻址作用、所有从站都收到。MQTT Client：主动连 Broker，把 485 上的读数周期发布出去。' }));
+    }
     G.push({ title: '以太网', fields: f,
       help: isSlaveTcp
         ? 'Modbus TCP 的定位方式 = IP:端口 + 单元 ID。主站按这三项发起请求，报文监视器里能看到完整地址。'
-        : '主站作为客户端，源端口由系统临时分配；目的地址就是从站的 IP:端口。' });
+        : '主站作为客户端，源端口由系统临时分配；目的地址由下面「网口设备」表里登记的 IP:端口决定。' });
+
+    /* 主站 / PLC：网口设备清单，可挂多台串口服务器 / TCP 从站 */
+    if (def.role === 'master' || d.type === 'plc') {
+      G.push({ title: '网口设备（Modbus TCP 目的地址）', html: cfgTable('tcpDevs', [
+          { k: 'devId', label: '设备', type: 'select', w: '104px', options: () => {
+            const opts = [['', '— 选设备 —']];
+            S.devices.forEach(x => {
+              const r = DEFS[x.type].role;
+              if (!['serialgw', 'both', 'plc'].includes(r)) return;
+              if (x.id === d.id || !linked(d, x)) return;
+              const ip = (x.cfg && x.cfg.ip) ? ' · ' + x.cfg.ip : '';
+              opts.push([x.id, x.name + ip]);
+            });
+            return opts;
+          } },
+          { k: 'ip', label: 'IP 地址', w: '130px' },
+          { k: 'port', label: '端口', w: '48px' },
+          { k: 'note', label: '说明', w: '56px' }
+        ], d.cfg.tcpDevs || []),
+        help: '一台主站可以挂多台串口服务器：每行一个目的设备，填画布上设备的编号（如 d11）或名称（如 SERIAL-01），IP:端口 是该设备的地址。' +
+          '轮询 TCP 从站时按这张表找设备；表为空则按同网段自动匹配。',
+        q: {
+          '设备（编号或名称）': '填画布上那台设备的编号 d11 或名称 SERIAL-01。加进来之后，变量表的「通路」才会出现它',
+          'IP 地址': '该设备的 Modbus TCP 地址，默认与设备配置里的 IP 一致',
+          '端口': 'Modbus TCP 默认 502；串口服务器改过端口就填实际的',
+          '说明': '备注，会跟在「通路」选项后面显示，方便区分产线'
+        } });
+    }
   }
 
   /* 传感器：温湿度这类双路设备先选要编辑哪一路 */
@@ -5133,24 +5519,22 @@ function cfgSchema(d) {
       ] });
     }
     const isHum = dual && d.cfg.editTarget === 'hum';
-    const s = isHum ? d.cfg.hum : d.cfg.sensor;
-    const M = dual ? (isHum ? 1 : 0) : 0;
-    G.push({ title: (dual ? (isHum ? '湿度信号模型' : '温度信号模型') : '传感器信号模型') + (M ? '（第二路）' : ''), fields: [
-      num('基准值', s, 'base', { step: 0.1, help: '物理量围绕该值波动' }),
-      num('变化幅度', s, 'amp', { step: 0.1, help: '波动的半幅；设 0 则恒定' }),
-      num('变化周期 ms', s, 'period', { min: 100, step: 100, help: '仿真时钟驱动，周期越短曲线越密' }),
-      num('量程下限', s, 'min', { step: 0.1 }),
-      num('量程上限', s, 'max', { step: 0.1 }),
-      txt('单位', s, 'unit'),
-      num('小数位', s, 'digits', { min: 0, max: 4 }),
-      (s === d.cfg.sensor
-        ? sel('信号类型', s, 'signal', [['4-20mA', '4–20mA 两线制'], ['0-10V', '0–10V 三线制']],
+    const sn = isHum ? d.cfg.hum : d.cfg.sensor;
+    G.push({ title: (dual ? (isHum ? '湿度信号模型' : '温度信号模型') : '传感器信号模型'), fields: [
+      num('基准值', sn, 'base', { step: 0.1, help: '物理量围绕该值波动' }),
+      num('变化幅度', sn, 'amp', { step: 0.1, help: '波动的半幅；设 0 则恒定' }),
+      num('变化周期 ms', sn, 'period', { min: 100, step: 100, help: '仿真时钟驱动，周期越短曲线越密' }),
+      num('量程下限', sn, 'min', { step: 0.1 }),
+      num('量程上限', sn, 'max', { step: 0.1 }),
+      txt('单位', sn, 'unit'),
+      num('小数位', sn, 'digits', { min: 0, max: 4 }),
+      (sn === d.cfg.sensor
+        ? sel('信号类型', sn, 'signal', [['4-20mA', '4–20mA 两线制'], ['0-10V', '0–10V 三线制']],
             { help: '仅变送器有此项；改成另一种信号时记得检查接线' })
         : null),
-      num('寄存器地址', s, 'reg', { help: '传感器读数写入的保持寄存器完整地址' })
+      num('寄存器地址', sn, 'reg', { help: '传感器读数写入的保持寄存器完整地址' })
     ] });
-    /* 故障注入原先只在控制台 fault 命令里，这里补上鼠标入口 */
-    if (s.signal) {
+    if (sn.signal) {
       G.push({ title: '信号故障注入（演示断线 / 短路 / 超量程）', fields: [
         sel('故障状态', d.cfg, 'fault', [['none', '正常'], ['break', '断线（读数归零）'],
           ['short', '短路（超量程）'], ['over', '超量程']],
@@ -5159,7 +5543,64 @@ function cfgSchema(d) {
     }
   }
 
-  /* 模拟量采集模块：每 2 个通道共享一个输入类型（真实模块的 DIP 开关）*/
+  /* 串口服务器的应用层模式（Modbus 网关模式下才有意义）*/
+  if (def.role === 'serialgw' && (d.cfg.mode || 'mbgateway') === 'mbgateway') {
+    const f2 = [
+      sel('工作方式', d.cfg, 'gwMode', [
+        ['simple', '简单转换（一问一答）'],
+        ['multimaster', '多主机（串行排队）'],
+        ['store', '存储型（读缓存）']
+      ], { help: '简单转换：TCP 请求实时转成 RTU。多主机：多个主站共用一条 485，网关排队避免抢总线。存储型：网关自己周期采从站，主站读缓存——响应快但数据有滞后。' }),
+      { label: '缓存采样数', type: 'static', get: () => String(d.state.cacheSamples || 0) + ' 次' },
+      { label: '排队帧数', type: 'static', get: () => String(d.state.queued || 0) + ' 帧' }
+    ];
+    if (d.cfg.gwMode === 'store') f2.splice(1, 0, num('缓存刷新 ms', d.cfg, 'cacheMs', { min: 300, step: 100, help: '越大，主站读到的数据越旧；越小越接近实时' }));
+    G.push({ title: '网关工作方式', fields: f2 });
+  }
+
+  /* 透传模式：没有网关参数可配，但要让学生知道它和网关的分别 */
+  if (def.role === 'serialgw' && d.cfg.mode === 'transparent') {
+    G.push({ title: '透传模式说明', fields: [
+      { label: '寻址方式', type: 'static', get: () => '不解析 Modbus，按字节转发' },
+      { label: '广播范围', type: 'static', get: () => '整条 RS485 总线，所有从站都收到' },
+      { label: '无匹配时', type: 'static', get: () => '从站自行丢弃，主站超时' }
+    ], help: '透传只适合"一端设备、一种协议"的简单场景。总线上有多台从站时要改用 Modbus 网关模式，否则每次请求都会广播给所有从站。' });
+  }
+
+  /* TCP Client 模式的目标服务器 */
+  if (def.role === 'serialgw' && d.cfg.mode === 'tcpclient') {
+    const cands = S.devices.filter(x => DEFS[x.type].role === 'tcpserver' && linked(d, x))
+      .map(x => [x.id, x.name + '（' + (x.cfg.ip || '') + ':' + (x.cfg.port || 6000) + '）']);
+    G.push({ title: 'TCP Client 目标', fields: [
+      sel('数据服务器', d.cfg, 'clientTarget', [['', '— 自动找同网段服务器 —']].concat(cands),
+        { help: 'TCP Client 模式由设备主动发起连接：不指定时自动选同网段的数据服务器。' }),
+      { label: '连接状态', type: 'static', get: () => d.state.linkUp ? '已建立' : '未连接' }
+    ], help: '方向对比：TCP Server 等别人连进来；TCP Client 主动连出去。现场 4G DTU 多为 Client。' });
+  }
+
+  /* MQTT Client 模式的上报参数 */
+  if (def.role === 'serialgw' && d.cfg.mode === 'mqttclient') {
+    const mq = d.cfg.mqtt = d.cfg.mqtt || { topic: 'serial/{addr}/40001', every: 2000, qos: 0 };
+    G.push({ title: 'MQTT 上报设置', fields: [
+      txt('上报主题', mq, 'topic', { help: '占位符 {addr} 会替换成从站地址，例如 serial/{addr}/40001' }),
+      num('上报周期 ms', mq, 'every', { min: 300, step: 100 }),
+      sel('QoS', mq, 'qos', [[0, '0 · 最多一次'], [1, '1 · 至少一次'], [2, '2 · 恰好一次']]),
+      { label: '连接状态', type: 'static', get: () => {
+        const cs = d.state.mq || {};
+        const b = cs.brokerId ? byId(cs.brokerId) : null;
+        return cs.connected ? '已连接 ' + (b ? b.name : '') : '未连接（周期到时自动连接同网段 Broker）';
+      } }
+    ], help: '串口服务器主动连 Broker，把 485 上每台从站的 40001 按主题逐条发布 —— 这就是"串口转 MQTT"网关。' });
+  }
+
+  /* 从站：透传场景下会收到"不属于自己"的帧，给个可观察的计数 */
+  if (d.state && d.state.foreignFrames) {
+    G.push({ title: '总线观测', fields: [
+      { label: '收到非本站帧', type: 'static', get: () => d.state.foreignFrames + ' 条' }
+    ], help: '透传模式下串口服务器把字节广播到整条 485 总线，所有从站都能收到、地址不对的丢弃；网关模式按单元 ID 精确投递，这里会一直是 0。' });
+  }
+
+  /* 模拟量采集模块：每 2 个通道共享一个输入类型（真实模块的 DIP）*/
   if (def.kind === 'io' && (def.ports || []).some(p => p.t === 'ain')) {
     const n = Number(d.cfg.channels) || 2;
     const modes = d.cfg.chModes = Array.isArray(d.cfg.chModes) ? d.cfg.chModes : [];
@@ -5168,7 +5609,6 @@ function cfgSchema(d) {
     for (let g = 0; g < groups; g++) {
       while (modes.length < groups) modes.push('4-20mA');
       const c1 = g * 2 + 1, c2 = Math.min(n, g * 2 + 2);
-      /* k 必须唯一：直接用数字索引会让多个下拉共用同一个 data-k */
       fields.push({ k: 'chm' + g, label: '通道 ' + c1 + (c2 > c1 ? '–' + c2 : '') + ' 输入类型',
         type: 'select', options: [['4-20mA', '电流 4–20mA'], ['0-10V', '电压 0–10V']],
         help: '一组 2 通道共用一个拨码；必须与变送器输出类型一致，否则读数会异常',
@@ -5191,22 +5631,48 @@ function cfgSchema(d) {
   if (d.type === 'master' || d.type === 'plc') {
     G.push({ title: '变量映射表（供看板 / 可视化终端绑定）',
       html: cfgTable('vars', [
-        { k: 'name', label: '变量名' }, { k: 'devId', label: '设备ID' },
-        { k: 'slave', label: '从站号' }, { k: 'reg', label: '寄存器' },
-        { k: 'unit', label: '单位' }, { k: 'scale', label: '比例' },
-        { k: 'rawMin', label: '原始下限' }, { k: 'rawMax', label: '原始上限' },
-        { k: 'digits', label: '小数' }, { k: 'min', label: '工程下限' },
-        { k: 'max', label: '工程上限' }, { k: 'every', label: '周期ms' }
+        { k: 'name', label: '变量名', w: '80px' },
+        { k: 'slave', label: '从站', w: '48px' },
+        { k: 'reg', label: '寄存器', w: '60px' },
+        { k: 'route', label: '通路', type: 'select', w: '118px', options: () => routeOptions(d) },
+        { k: 'unit', label: '单位', w: '42px' },
+        { k: 'scale', label: '比例', w: '44px' },
+        { k: 'rawMin', label: '原始下限', w: '58px' },
+        { k: 'rawMax', label: '原始上限', w: '58px' },
+        { k: 'digits', label: '小数', w: '40px' },
+        { k: 'min', label: '工程下限', w: '58px' },
+        { k: 'max', label: '工程上限', w: '58px' },
+        { k: 'every', label: '周期ms', w: '52px' }
       ], d.cfg.vars || []),
-      help: '设备ID 可填卡片底部显示的编号（如 d3），也可直接填设备名称（如 TH-01）；留空则按「从站号」自动匹配。' +
+      q: {
+        '变量名': '显示在看板 / 可视化终端数据源列表里的名字，同一设备内不要重复',
+        '从站': '这条链路上的 Modbus 地址 1~247。只在同一链路内唯一，不同链路可以重复',
+        '寄存器': '完整地址：40001 起是保持寄存器，30001 起是输入寄存器',
+        '通路': '决定去哪个网络找这个从站地址：「本机 485」＝主站自己的串口；其余项来自「网口设备」表。' +
+          '两条链路都有从站1 时，必须在这里指定，否则会取到另一条链路的数据',
+        '单位': '只用于显示，如 ℃ / % / A',
+        '比例': '读数 × 比例。填 0.1 表示除以 10（260 → 26.0）',
+        '原始下限': '线性换算的原始段起点。与工程段一起填时「比例」不生效',
+        '原始上限': '线性换算的原始段终点。例：原始 0~1000 → 工程 0~100，读数 260 显示 26.0',
+        '小数': '显示保留几位小数',
+        '工程下限': '换算后的工程量下限，同时是曲线 Y 轴的下边界',
+        '工程上限': '换算后的工程量上限，同时是曲线 Y 轴的上边界',
+        '周期ms': '历史采样与曲线刷新周期，越小曲线越密'
+      },
+      help: '一行 = 一个数据点：从站号 + 寄存器 + 通路。通路决定去哪个网络找，多台串口服务器时必填。' +
+        '通路：地址只在一条链路内唯一 —— 本机 485 上有从站1、串口服务器后面也有从站1 时，用「通路」列指定走哪条，别靠自动。' +
         '换算两种方式：① 只填「比例」，读数 × 比例（0.1 = 除以 10）；' +
         '② 填「原始下限/上限」+「工程下限/上限」做线性换算，例如 原始 0~1000 → 工程 0~100，则 260 显示 26.0（此时比例不生效）。' });
   }
 
-  /* MQTT */
-  if (d.cfg.mqtt) {
+  /* MQTT：串口服务器有自己的「MQTT 上报设置」组，这里跳过避免重复 */
+  if (d.cfg.mqtt && def.role !== 'serialgw') {
     const m = d.cfg.mqtt;
-    G.push({ title: 'MQTT 发布设置', fields: [
+    G.push({ title: 'MQTT 发布设置', q: {
+        '上报 Topic': '分层主题，用 / 分隔，如 factory/line1/temp。订阅方按同样的字符串或通配符订阅',
+        '上报周期 ms': '自动发布间隔，设 0 关闭自动上报',
+        'QoS': '0 最多一次（可能丢）/ 1 至少一次（可能重复）/ 2 恰好一次（开销最大）'
+      }, fields: [
       txt('上报 Topic', m, 'topic', { help: '支持 / 分层，如 factory/line1/temp' }),
       num('上报周期 ms', m, 'report', { min: 200, step: 100, help: '设 0 关闭自动上报' }),
       sel('QoS', m, 'qos', [[0, '0 · 最多一次'], [1, '1 · 至少一次'], [2, '2 · 恰好一次']])
@@ -5220,7 +5686,17 @@ function cfgSchema(d) {
     ] });
   }
   if (def.role === 'rule') {
-    G.push({ title: '规则表', html: cfgTable('rules', [
+    G.push({ title: '规则表', q: {
+        '源 Topic': '要监听的主题，支持 + （单层）与 # （多层）通配，如 factory/+/temp',
+        '条件': '比较运算符：> >= < <= ==',
+        '阈值': '数值。载荷按数字解析后与它比较',
+        '动作': 'pub = 发布一条消息；coil = 写继电器线圈；ao = 写模拟量输出',
+        '目标 Topic': 'pub 动作发的主题，如 alarm/temp',
+        '载荷': 'pub 动作发的载荷，字符串原样发送',
+        '设备ID': 'coil / ao 动作要写哪台设备：填编号 d14 或名称 relay',
+        '线圈': '写第几路线圈（1 起）',
+        '值': '写入的值，线圈用 0 / 1'
+      }, html: cfgTable('rules', [
       { k: 'src', label: '源 Topic' }, { k: 'op', label: '条件' }, { k: 'th', label: '阈值' },
       { k: 'action', label: '动作' }, { k: 'topic', label: '目标 Topic' }, { k: 'payload', label: '载荷' },
       { k: 'dev', label: '设备ID' }, { k: 'coil', label: '线圈' }, { k: 'value', label: '值' },
@@ -5228,7 +5704,14 @@ function cfgSchema(d) {
     ], d.cfg.rules || []), help: '条件：> >= < <= ==；动作：pub 发布 / coil 写线圈 / ao 写模拟量输出。coil 与 ao 必须填设备ID（画布卡片底部可查）。规则引擎到执行器还要有链路：经交换机 → 网关/主站 → 485，断开时命中会记「执行器不可达」。' });
   }
   if (def.role === 'both') {
-    G.push({ title: '协议转换映射表', html: cfgTable('maps', [
+    G.push({ title: '协议转换映射表', q: {
+        '从站': 'RS485 上要读的从站地址',
+        '寄存器': '读哪个保持寄存器，如 40001',
+        'MQTT Topic': '把读到的值发布到这个主题',
+        '比例': '读数 × 比例后发布，如 0.1 表示 260 发成 26.0',
+        'QoS': '发布用的服务质量等级',
+        '周期ms': '多久读一次并发布'
+      }, html: cfgTable('maps', [
       { k: 'slave', label: '从站' }, { k: 'reg', label: '寄存器' }, { k: 'topic', label: 'MQTT Topic' },
       { k: 'scale', label: '比例' }, { k: 'qos', label: 'QoS' }, { k: 'every', label: '周期ms' }
     ], d.cfg.maps || []), help: '例如 从站1 / 40001 / factory/temp / 0.1 —— 读数 260 会发布为 26.0。' });
@@ -5236,7 +5719,15 @@ function cfgSchema(d) {
 
   /* OPC UA */
   if (def.role === 'opcserver') {
-    G.push({ title: '地址空间节点', html: cfgTable('nodes', [
+    G.push({ title: '地址空间节点', q: {
+        'id': 'NodeId，格式 ns=1;i=1。客户端 browse / read / sub / write 都靠它定位，序号从 1 开始递增',
+        'name': '浏览名，browse 时显示给人看的名字（温度 / 湿度 / 设定值）',
+        'type': '数据类型：Double / Int32 / Boolean 等，决定值怎么解析',
+        'val': '初始值。绑定了寄存器时以寄存器为准，这里只是启动值',
+        'unit': '工程单位，如 ℃ / % / kPa',
+        'reg': '绑定到服务器的保持寄存器，填 40001 这样。留空则是纯静态节点',
+        'digits': '显示的小数位'
+      }, html: cfgTable('nodes', [
       { k: 'id', label: 'NodeId' }, { k: 'name', label: '名称' }, { k: 'type', label: '类型' },
       { k: 'val', label: '初值' }, { k: 'unit', label: '单位' }, { k: 'reg', label: '绑定寄存器' }
     ], d.state.nodes || d.cfg.nodes || []), help: '绑定寄存器后，节点值随传感器实时变化；寄存器留空则用初值。' });
@@ -5416,7 +5907,10 @@ function renderConfig() {
   cfgScroll = body.scrollTop;
   const groups = cfgSchema(d);
   body.innerHTML = groups.map(g =>
-    '<section class="cfg-group"><h4>' + esc(g.title) + '</h4>' +
+    '<section class="cfg-group"><h4>' + esc(g.title) +
+      (g.q ? '<button class="cfg-q" title="点开看每个字段怎么填">?</button>' : '') + '</h4>' +
+    (g.q ? '<div class="cfg-qbody" hidden>' + Object.keys(g.q).map(k =>
+      '<div class="qrow"><b>' + esc(k) + '</b><span>' + esc(g.q[k]) + '</span></div>').join('') + '</div>' : '') +
     (g.fields ? '<div class="cfg-grid">' + g.fields.filter(Boolean).map(f => f.type === 'static'
       ? '<div class="cfg-f"><label>' + esc(f.label) + '</label><div class="cfg-static">' + esc(f.get()) + '</div></div>'
       : cfgField(f)).join('') + '</div>' : '') +
@@ -5506,6 +6000,13 @@ function bindCfgRegs(d) {
 }
 function bindCfgEvents(d) {
   const body = document.getElementById('cfgBody');
+  body.querySelectorAll('.cfg-q').forEach(btn => {
+    btn.onclick = ev => {
+      ev.preventDefault();
+      const qb = btn.closest('.cfg-group').querySelector('.cfg-qbody');
+      if (qb) qb.hidden = !qb.hidden;
+    };
+  });
   body.querySelectorAll('[data-k]').forEach(el => {
     el.onchange = () => {
       const f = cfgSchema(d).flatMap(g => g.fields || []).filter(Boolean)
@@ -5514,7 +6015,8 @@ function bindCfgEvents(d) {
       f.set(el.type === 'checkbox' ? el.checked : el.value);
       applyCfgChange(d);
       /* 切换信号模型 / 输入类型后要重建抽屉，否则下面的参数组不会跟着换 */
-      if (el.dataset.k === 'editTarget' || /^chm\d+$/.test(el.dataset.k)) renderConfig();
+      /* 这些字段会改变"下面显示哪些参数"，改完必须重建抽屉，否则看起来像"换了模式什么都没变" */
+      if (['editTarget', 'mode', 'gwMode'].includes(el.dataset.k) || /^chm\d+$/.test(el.dataset.k)) renderConfig();
     };
   });
   body.querySelectorAll('[data-tbl]').forEach(el => {
@@ -5530,7 +6032,29 @@ function bindCfgEvents(d) {
             arr[i][col] = Number.isFinite(n) ? n : 0;
           }
         } else arr[i][col] = el.value;
+        /* 网口设备选了设备就把它自己的地址带出来，省得手填 */
+        if (key === 'tcpDevs' && col === 'devId') {
+          const dv = byId(el.value) || S.devices.find(x => x.name === el.value);
+          if (dv) {
+            if (!arr[i].ip) arr[i].ip = (dv.cfg && dv.cfg.ip) || '';
+            if (!arr[i].port) arr[i].port = (dv.cfg && dv.cfg.port) || 502;
+            if (!arr[i].note) arr[i].note = '';
+          }
+        }
         applyCfgChange(d);
+        /* 改网口设备后重建抽屉：通路要立刻出现它，也把自动带出的 IP 显示出来 */
+        if (key === 'tcpDevs') {
+          if (col === 'devId') { renderConfig(); return; }
+        }
+        if (key === 'tcpDevs') {
+          const sel = document.querySelector('select[data-col="route"]');
+          if (sel) {
+            const cur = sel.value;
+            sel.innerHTML = routeOptions(d).map(o =>
+              '<option value="' + esc(o[0]) + '">' + esc(o[1]) + '</option>').join('');
+            if (Array.from(sel.options).some(o => o.value === cur)) sel.value = cur;
+          }
+        }
       }
     };
   });
@@ -5549,7 +6073,8 @@ function bindCfgEvents(d) {
         nodes: { id: 'ns=1;i=' + (arr.length + 1), name: 'NewNode', type: 'Double', val: 0, unit: '', reg: null },
         resources: { path: '/s/new', val: 0, unit: '', method: 'GET', reg: null },
         objects: { id: 'AV:' + (arr.length + 1), name: 'NewObject', type: 'AV', val: 0, unit: '', ro: 0 },
-        vars: { name: 'V' + (arr.length + 1), devId: '', slave: 1, reg: 40001, unit: '', scale: 1, digits: 1, min: 0, max: 100, every: 1000 }
+        vars: { name: 'V' + (arr.length + 1), devId: '', slave: 1, reg: 40001, unit: '', scale: 1, digits: 1, min: 0, max: 100, every: 1000 },
+        tcpDevs: { devId: '', ip: '', port: 502, unit: '', note: '' }
       };
       arr.push(Object.assign({}, defaults[btn.dataset.tbl] || {}));
       applyCfgChange(d); renderConfig();
@@ -5563,6 +6088,7 @@ function cfgRows(d, key) {
   if (key === 'resources') { d.state.res = d.state.res || (d.cfg.resources || []).map(x => Object.assign({}, x)); return d.state.res; }
   if (key === 'objects') { d.state.objs = d.state.objs || (d.cfg.objects || []).map(x => Object.assign({}, x)); return d.state.objs; }
   if (key === 'vars') { d.cfg.vars = d.cfg.vars || []; return d.cfg.vars; }
+  if (key === 'tcpDevs') { d.cfg.tcpDevs = d.cfg.tcpDevs || []; return d.cfg.tcpDevs; }
   return null;
 }
 function applyCfgChange(d) {
@@ -5589,8 +6115,8 @@ function writeVar(consumer, srcId, value, wkind) {
   if (!s.reachable) return { err: '未连通：先把画面设备接到变量的来源设备' };
   const v = s.varDef, dev = s.srcDev;
   if (!dev) return { err: '变量来源设备已删除' };
-  const scale = Number.isFinite(Number(v.scale)) && Number(v.scale) !== 0 ? Number(v.scale) : 1;
-  const raw = Math.round(Number(value) / scale);
+  /* 写入要按变量自己的换算反算：线性换算的变量不能只按比例回退 */
+  const raw = engToRaw(value, v);
   if (!Number.isFinite(raw)) return { err: '写入值无效' };
   if (wkind === 'coil') {
     const n = Number(v.coil || v.reg || 1);
@@ -5649,8 +6175,10 @@ function pgDevicesHTML(d, p) {
   } else {
     h += list.map(dev => {
       const ok = canReach(d, dev);
+      const rl = DEFS[dev.type].role;
+      const isChan = rl === 'serialgw' || rl === 'both';
       return '<div class="pg-dev-row' + (ok ? '' : ' off') + '">' +
-        '<span class="dn">' + esc(dev.name) + '</span>' +
+        '<span class="dn">' + esc(dev.name) + (isChan ? '<i class="chtag">通道</i>' : '') + '</span>' +
         '<span class="di">' + esc(devNetLabel(dev) || '—') + '</span>' +
         '<span class="ds ' + (ok ? 'ok' : 'bad') + '" title="' +
           (ok ? '画面与这台设备之间有可用链路' : '画面与 ' + esc(dev.name) + ' 之间没有链路：把两者接到同一台交换机（各占一个端口），或直接连到它的网口') +
@@ -5676,6 +6204,17 @@ function pgSourcesHTML(d, p) {
     return '<div class="pg-src-empty">先在上面<b>添加设备连接</b>，再从这里选变量。</div>';
   }
   if (!ss.length) {
+    const onlyChan = (p.devices || []).length &&
+      (p.devices || []).every(id => {
+        const dv = byId(id);
+        const rl = dv && DEFS[dv.type] ? DEFS[dv.type].role : '';
+        return rl === 'serialgw' || rl === 'both';
+      });
+    if (onlyChan) {
+      return '<div class="pg-src-empty">这些是<b>通道设备</b>（串口服务器 / 网关），它们本身不产生变量。<br><br>' +
+        '画面要读的数据在主站 / PLC 的变量表里：到主站打开<b>变量映射表</b>建一行（变量名 + 从站号 + 寄存器），' +
+        '再把<b>主站</b>添加为设备连接即可。</div>';
+    }
     return '<div class="pg-src-empty">已配置的设备还没有建立变量。<br><br>' +
       '到设备上打开<b>变量映射表</b>，添加一行：变量名 + 从站 + 寄存器（如 40001），保存后回到这里。</div>';
   }
@@ -6744,6 +7283,8 @@ function runRules(topic, payload, b) {
 /* ---------------- 自动上报（仿真时钟驱动） ---------------- */
 function mqttAutoReport(dt) {
   for (const d of S.devices) {
+    /* 串口服务器走自己的 serialGatewayTick（按 485 从站逐台发布），这里跳过 */
+    if (DEFS[d.type].role === 'serialgw') continue;
     const m = d.cfg.mqtt; if (!m || !m.report) continue;
     const cs = mqttClientState(d);
     if (!cs.connected) continue;
@@ -8015,7 +8556,9 @@ const LABS = [
       wireUp(m, 'ETH', srv, 'ETH');
       wireUp(srv, 'A', th, 'A'); wireUp(srv, 'B', th, 'B');
       wireUp(ps, '+24V', th, 'PWR'); wireUp(ps, 'GND', th, 'GND');
-      S.notes.push({ id: uid('n'), x: 70, y: 320, text: '主站走 TCP，现场只有 RS485 —— 中间靠串口服务器转换' });
+      /* 串口服务器是有源设备：不接 24V 只会在 TCP 侧超时 */
+      wireUp(ps, '+24V', srv, 'PWR'); wireUp(ps, 'GND', srv, 'GND');
+      S.notes.push({ id: uid('n'), x: 70, y: 320, text: '主站走 TCP，现场只有 RS485 —— 中间靠串口服务器转换（它自己有 24V 供电）' });
       S.activeDev = m.id;
     }
   },
@@ -8594,7 +9137,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.5.5'];
+  const lines = ['@project NE_IOTSIM v1.6.0'];
   for (const d of S.devices) lines.push(['D', d.id, d.type, d.name, d.x, d.y,
     JSON.stringify(stripRuntime(d.cfg)), JSON.stringify(d.regs), JSON.stringify(d.coils)].join('|'));
   for (const w of S.wires) lines.push(['W', w.id, w.a.d, w.a.p, w.b.d, w.b.p].join('|'));
@@ -8602,7 +9145,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.5.5', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.6.0', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* 规则命中统计是运行态 */
@@ -8719,6 +9262,23 @@ function showHelp() {
     '组件有数值卡 / 仪表盘 / 实时曲线 / 状态灯 / <b>柱状图（可多变量对比）</b> / <b>按钮（写变量）</b> / <b>设置值（写变量）</b> / 文字。' +
     '按钮点击即按「写入值」写寄存器或线圈（自动按比例换算），设置值组件运行时可输入。' +
     '终端可拖动排序、导出独立 HTML；Web 看板是只读固定布局，不可拖动、不提供导出。</p></div>' +
+    '<div class="kv"><b>串口服务器（有源设备）</b><p>串口服务器把 RS485 上的 RTU 从站映射成 TCP：主站按 <b>IP:端口 + 单元 ID</b> 访问。' +
+    '三点容易踩：<br>' +
+    '① 它<b>自己要有 24V</b>（PWR / GND），断电时主站 TCP 侧只会超时，报文里会写「串口服务器未供电」；<br>' +
+    '② 它有<b>工作模式</b>：<b>Modbus 网关</b>按单元 ID 找 485 上的从站；<b>TCP 透传</b>不解析 Modbus，字节原样下发，多从站会抢答 —— 这就是两种模式的本质差别；<br>' +
+    '③ 主站的<b>目标设备</b>要显式指定（真实主站不会自己挑一台同地址的从站）。没指定时按同网段自动匹配，并在报文里标注。</p></div>' +
+    '<div class="kv"><b>串口服务器的角色与网关方式</b><p>' +
+    '<b>角色</b>：TCP Server（网关 / 透传）、<b>MQTT Client</b>（把 485 读数按 serial/{addr}/40001 发到 Broker）、' +
+    '<b>TCP Client</b>（主动连「TCP 数据服务器」，方向与 Server 相反，4G DTU 常见）。<br>' +
+    '<b>网关方式</b>（Modbus 网关角色下）：<b>简单转换</b>一问一答；<b>多主机</b>多台主站共用一条 485，' +
+    '两帧间隔小于 60ms 就排队（RS485 半双工，同一刻只能有一个主站说话）；' +
+    '<b>存储型</b>网关自己周期采从站，主站读缓存 —— 报文里没有 RTU 段，响应快但数据滞后，可直观看到这个取舍。</p></div>' +
+    '<div class="kv"><b>主站的配置分两块</b><p>和真实主站一样：<b>RS485 口</b>设本机串口参数（波特率 / 校验位 / 数据位 / 停止位）；' +
+    '<b>网口设备</b>是一张表，一台主站可以挂<b>多台串口服务器</b>，每行填设备编号或名称 + IP:端口。' +
+    '轮询走 TCP 时按这张表找设备，表为空才按同网段自动匹配。</p></div>' +
+    '<div class="kv"><b>主站两个口、两个网络</b><p>485 口和 ETH 口各带一个网络时，<b>从站地址只在各自网络内唯一</b>：' +
+    '485 上有从站1、串口服务器后面也有从站1，是两台不同的设备。' +
+    '在变量表的<b>「通路」</b>列指定走哪条（本机 485 / 具体网关），别依赖自动匹配。</p></div>' +
     '<div class="kv"><b>变量线性换算</b><p>现场读数常常要换算成工程量（如 260 → 26.0℃）。两种做法：<br>' +
     '① <b>比例</b>：变量表里填「比例」0.1，读数 × 0.1；<br>' +
     '② <b>两点线性换算</b>：填「原始下限/上限」和「工程下限/上限」，例如 原始 0~1000 → 工程 0~100，则 260 显示 26.0。' +
@@ -8773,7 +9333,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.5.5 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.0 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；23 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -8925,7 +9485,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.5.5</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.6.0</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
