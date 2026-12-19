@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://liuyimr.github.io/NE_IOT/"><img src="https://img.shields.io/badge/在线演示-GitHub%20Pages-2f81f7?style=flat-square" alt="Live Demo"></a>
-  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.2-green?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.3-green?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/单文件-离线可用-orange?style=flat-square" alt="Single File">
   <img src="https://img.shields.io/badge/协议-10%20种-blueviolet?style=flat-square" alt="Protocols">
   <img src="https://img.shields.io/badge/实验-25%20个-blue?style=flat-square" alt="Labs">
@@ -78,7 +78,7 @@
    ```
 4. 切到 **报文监视器** 看 `01 03 00 00 00 02 C4 0B` 的逐字节解析；切到 **数据看板** 看温度曲线。
 
-想试 MQTT？加载「Broker 连接与 Topic 规划」，双击节点输入 `connect`，再 `pub factory/line1/temp 26.5 -q 1 -r`。
+想试 MQTT？加载「Broker 连接与 Topic 规划」，双击节点在配置抽屉点「连接 Broker」，填主题/载荷点「发布 PUBLISH」；也可以继续用控制台 `connect`、`pub factory/line1/temp 26.5 -q 1 -r`。
 
 完整教程见 **[使用说明.md](使用说明.md)**。
 
@@ -89,8 +89,8 @@
 | 协议 | 仿真内容 |
 |---|---|
 | **Modbus RTU / TCP** | 完整帧结构、CRC16、MBAP 头、多从站轮询、01/03/05/06 功能码 |
-| **MQTT 3.1.1** | CONNECT/CONNACK、PUBLISH、SUBSCRIBE、QoS 0/1/2 握手、Retain、LWT、通配符；账号校验、主题变量表；节点 / 终端**订阅联动输出**（LED 指示灯 / DO1 继电器） |
-| **OPC UA**（简化） | 地址空间变量节点、Browse / Read / Subscribe / Publish |
+| **MQTT 3.1.1** | CONNECT/CONNACK、PUBLISH、SUBSCRIBE、QoS 0/1/2 握手机制（发布端与订阅端两侧 ACK）、Retain、LWT、通配符、Clean Session、ClientId 冲突踢旧连接；本机 IP / Broker IP:端口 / 账号 / 主题变量表；节点 / 终端**订阅联动输出**（LED 指示灯 / DO1 继电器）；配置抽屉**按钮直接连接 / 断开 / 发布 / 订阅** |
+| **OPC UA**（简化） | 地址空间变量节点、Browse / Read / Subscribe / Write；客户端抽屉按钮操作；服务器节点表可增删改（类型下拉 / 小数位 / 寄存器绑定）并随工程保存 |
 | **LoRaWAN**（简化） | 入网、Class A 上行、SF/BW、FCnt、RSSI/SNR、占空比 |
 | **NB-IoT**（简化） | RSRP/SINR、速率/时延、PSM 深睡与唤醒 |
 | **CoAP**（简化） | REST 资源、GET/POST、Observe 订阅 |
