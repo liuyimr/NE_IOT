@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.6.3 (MQTT 配置按钮与报文真实化 + OPC 节点持久化与操作面板)
+  版本：v1.6.4 (交换机 8 口 + MQTT I/O 终端四通道 + MQTT 报文真实化 + 审查修复)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -2011,6 +2011,18 @@ html[data-theme="light"] .palg-h:hover{background:rgba(47,129,247,.08)}
 html[data-theme="light"] .cfg-mq-row input,
 html[data-theme="light"] .cfg-mq-row select{background:#f6f8fa}
 
+/* 仿真主循环异常提示（顶栏时钟旁） */
+.clock .sim-err{
+  font-size:10px;color:#ffb4ad;background:rgba(248,81,73,.16);border:1px solid rgba(248,81,73,.45);
+  border-radius:9px;padding:1px 7px;white-space:nowrap;
+}
+.clock .sim-err[hidden]{display:none}
+
+/* MQTT I/O 终端卡片：AO 值显示 */
+.card .rd .ao-v{color:var(--cy);font-size:11px;white-space:nowrap}
+.card .rd .ao-v.off{color:var(--tx3)}
+.card .rd .sw-tg[data-mqdi]{font-size:9px;padding:1px 5px}
+
 </style>
 </head>
 <body>
@@ -2115,6 +2127,7 @@ html[data-theme="light"] .cfg-mq-row select{background:#f6f8fa}
       <span class="tb-sep" aria-hidden="true"></span>
       <div class="clock">
         <span class="clk-t" id="clkTime">00:00.000</span>
+        <span class="sim-err" id="simErrTag" hidden title="仿真主循环出错">仿真异常</span>
         <button class="btn sm" id="btnRun" title="启动 / 暂停仿真时钟">▶ 运行</button>
         <button class="btn sm spd on" data-spd="1">1x</button>
         <button class="btn sm spd" data-spd="2">2x</button>
@@ -2278,9 +2291,10 @@ const DEFS = {
     regs: {}, note: 'RS485↔以太网透传；M3 可用 map 配置 Modbus→MQTT 转换并并列看帧'
   },
   switch: {
-    name: '以太网交换机', kind: 'network', icon: 'ic-sw3', model: '4×FE',
-    ports: [{ n: '1', t: 'eth' }, { n: '2', t: 'eth' }, { n: '3', t: 'eth' }, { n: '4', t: 'eth' }],
-    role: 'pass', cfg: {}, regs: {}, note: '透明转发以太网帧'
+    name: '以太网交换机', kind: 'network', icon: 'ic-sw3', model: '8×FE',
+    ports: [{ n: '1', t: 'eth' }, { n: '2', t: 'eth' }, { n: '3', t: 'eth' }, { n: '4', t: 'eth' },
+      { n: '5', t: 'eth' }, { n: '6', t: 'eth' }, { n: '7', t: 'eth' }, { n: '8', t: 'eth' }],
+    role: 'pass', cfg: {}, regs: {}, note: '8 口百兆交换机 · 透明转发以太网帧'
   },
   broker: {
     name: 'MQTT Broker', kind: 'platform', icon: 'ic-server', model: 'EMQX / Mosquitto 风格',
@@ -2298,11 +2312,12 @@ const DEFS = {
     ],
     cfg: { ip: '192.168.1.101',
       sensor: { base: 26, amp: 3.5, period: 15000, reg: 40001, unit: '℃', digits: 1, min: 0, max: 60 },
-      mqtt: { topic: 'factory/line1/temp', report: 2000, qos: 0, brokerIp: '', brokerPort: 1883, cid: '', user: '', pass: '', subs: [] } },
+      mqtt: { topic: 'factory/line1/temp', report: 2000, qos: 0, brokerIp: '', brokerPort: 1883, cid: '', user: '', pass: '',
+        willTopic: '', willPayload: '', willQos: 0, willRetain: false, subs: [] } },
     regs: { 40001: 260 }, note: '双击 connect 连 Broker；可发布也可订阅，订阅可联动输出（LED 指示灯 / DO1 继电器）'
   },
   mqttClient: {
-    name: 'MQTT 终端（模拟量）', short: 'MQTT终端', kind: 'io', icon: 'ic-gw', model: 'MQTT 网关 · 1×AI + 1×DO · 发布/订阅',
+    name: 'MQTT I/O 终端', short: 'MQTT终端', kind: 'io', icon: 'ic-gw', model: 'MQTT 终端 · 1×AI + 1×DI + 1×DO + 1×AO · 发布/订阅',
     ports: [
       { n: 'ETH', t: 'eth' }, { n: 'AI1+', t: 'ain' }, { n: 'AI1-', t: 'ainneg' },
       { n: 'DO1', t: 'dry' }, { n: 'COM', t: 'drycom' },
@@ -2314,8 +2329,13 @@ const DEFS = {
       { k: 'do1', name: '继电器输出', short: 'DO1', kind: 'relay', port: 'DO1' }
     ],
     cfg: { ip: '192.168.1.102', channels: 1, chModes: ['4-20mA'],
-      mqtt: { topic: 'factory/line1/ai', report: 2000, qos: 0, brokerIp: '', brokerPort: 1883, cid: '', user: '', pass: '', subs: [] } },
-    regs: {}, note: '接 4–20mA / 0–10V 变送器上报 AI 通道；订阅主题可联动输出（LED 指示灯 / DO1 继电器）'
+      di: 0,                 /* DI1 开关量输入：卡片/抽屉按钮模拟 0/1 */
+      ao: 0,                 /* AO1 模拟量输出：0–100% → 4–20mA / 0–10V */
+      aoMode: '4-20mA',
+      mqtt: { topic: 'factory/line1/ai', diTopic: 'factory/line1/di1', aoTopic: 'factory/line1/ao1',
+        report: 2000, qos: 0, brokerIp: '', brokerPort: 1883, cid: '', user: '', pass: '',
+        willTopic: '', willPayload: '', willQos: 0, willRetain: false, subs: [] } },
+    regs: {}, note: 'AI1 接 4–20mA / 0–10V 变送器；DI1 按钮模拟开关量输入；DO1 继电器 + LED；AO1 模拟量输出（值显示）；发布/订阅均支持'
   },
   rule: {
     name: '规则引擎', kind: 'platform', icon: 'ic-rule', model: '阈值判断 / 告警联动',
@@ -2592,6 +2612,8 @@ function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function byId(id) { return S.devices.find(d => d.id === id); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 function pad2(n) { return String(n).padStart(2, '0'); }
+/* 单字节十六进制（2 位大写）；pad2 是十进制补零，不能用来显示报文字节 */
+function hexByte(n) { return (Number(n) & 0xFF).toString(16).toUpperCase().padStart(2, '0'); }
 function clock(t) {
   const ms = Math.floor(t % 1000), sec = Math.floor(t / 1000) % 60, min = Math.floor(t / 60000) % 60;
   return pad2(min) + ':' + pad2(sec) + '.' + String(ms).padStart(3, '0');
@@ -3305,8 +3327,8 @@ function serialGatewayTick() {
           if (v == null) continue;
           logPkt({ dir: 'TX', medium: 'tcp', src: d.name, srcId: d.id, dst: srvDev.name, dstId: srvDev.id,
             hex: hex([sv.cfg.addr, (v >> 8) & 255, v & 255]),
-            fields: [{ name: '从站', bytes: pad2(sv.cfg.addr), val: String(sv.cfg.addr), desc: 'RS485 上的地址' },
-                     { name: '40001', bytes: pad2((v >> 8) & 255) + ' ' + pad2(v & 255), val: String(v), desc: '寄存器值' }],
+            fields: [{ name: '从站', bytes: hexByte(sv.cfg.addr), val: String(sv.cfg.addr), desc: 'RS485 上的地址' },
+                     { name: '40001', bytes: hexByte(v >> 8) + ' ' + hexByte(v), val: String(v), desc: '寄存器值' }],
             ok: true, desc: '数据上报 从站' + sv.cfg.addr + ' = ' + v, status: 'ok',
             note: '串口服务器把 485 读数打包发到服务器，适用于 4G DTU 那类"设备主动上报"的场景。' });
         }
@@ -3484,6 +3506,16 @@ function updateAnalogChannels(hist) {
       d.state.signal = { mode: sen.signal, value: sig, unit: sigUnit, ok, reason, wired: !!oe };
     }
   }
+  /* MQTT I/O 终端：DI1 / AO1 采样历史（供看板 / 可视化终端绑定数值卡或曲线） */
+  if (hist) {
+    for (const d of S.devices) {
+      if (d.type !== 'mqttClient') continue;
+      const ah = d.state.aoHist = d.state.aoHist || [];
+      const dh = d.state.diHist = d.state.diHist || [];
+      ah.push({ t: S.sim.t, v: mqttTermAoPct(d) }); if (ah.length > MAX_SAMPLES) ah.shift();
+      dh.push({ t: S.sim.t, v: mqttTermDi(d) }); if (dh.length > MAX_SAMPLES) dh.shift();
+    }
+  }
   /* AO 输出直接驱动 AI 通道：AO+ → AI+，AO- → AI- */
   for (const ai of S.devices) {
     if (DEFS[ai.type].kind !== 'io') continue;
@@ -3606,6 +3638,21 @@ function seriesList(consumer) {
           val: c.val, hist: c.hist || [], mode: c.mode || '—', status: c.ok,
           srcDev: d, reachable: canReach(consumer, d)
         });
+      });
+    }
+    /* MQTT I/O 终端另外两路：DI1 开关量输入、AO1 模拟量输出（值显示 / 曲线数据源） */
+    if (d.type === 'mqttClient') {
+      const sg = mqttTermAoSig(d);
+      out.push({
+        id: d.id + ':di1', devId: d.id, name: d.name + ' · DI1',
+        unit: '', min: 0, max: 1, digits: 0, val: mqttTermDi(d), hist: d.state.diHist || [],
+        mode: '开关量输入 DI1', status: true, srcDev: d, reachable: canReach(consumer, d)
+      });
+      out.push({
+        id: d.id + ':ao1', devId: d.id, name: d.name + ' · AO1',
+        unit: '%', min: 0, max: 100, digits: 1, val: mqttTermAoPct(d), hist: d.state.aoHist || [],
+        mode: '模拟量输出 · ' + sg.val.toFixed(sg.digits) + sg.unit + ' · ' + mqttTermAoMode(d),
+        status: true, srcDev: d, reachable: canReach(consumer, d)
       });
     }
     /* Broker 主题变量：把某个 Topic 的当前值当变量，供画面绑定 */
@@ -3851,6 +3898,40 @@ function outSet(d, k, on) {
   return true;
 }
 
+/* ---------------- MQTT I/O 终端：DI1 开关量输入 / AO1 模拟量输出 ---------------- */
+function mqttTermAoMode(d) { return (d && d.cfg && d.cfg.aoMode) === '0-10V' ? '0-10V' : '4-20mA'; }
+function mqttTermAoPct(d) {
+  const v = Number(d && d.cfg && d.cfg.ao);
+  return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 0;
+}
+function mqttTermAoSig(d) {
+  const pct = mqttTermAoPct(d);
+  return mqttTermAoMode(d) === '4-20mA'
+    ? { val: 4 + pct * 16 / 100, unit: 'mA', digits: 2 }
+    : { val: pct * 10 / 100, unit: 'V', digits: 2 };
+}
+function mqttTermDi(d) { return Number(d && d.cfg && d.cfg.di) ? 1 : 0; }
+/* 设定 AO1（0–100%）：变化时记历史；若已连接则立即发布一次反馈（调用 mqtt.js 的 helper） */
+function mqttTermSetAo(d, pct, from) {
+  const v = Number(pct);
+  if (!Number.isFinite(v)) return false;
+  const before = mqttTermAoPct(d);
+  d.cfg.ao = Math.round(Math.max(0, Math.min(100, v)) * 10) / 10;
+  const h = d.state.aoHist = d.state.aoHist || [];
+  h.push({ t: S.sim.t, v: d.cfg.ao }); if (h.length > MAX_SAMPLES) h.shift();
+  if (d.cfg.ao !== before && typeof mqttPublishAoFeedback === 'function') mqttPublishAoFeedback(d, from);
+  return true;
+}
+/* 切换 DI1：变化时记历史；若已连接则立即发布一次（调用 mqtt.js 的 helper） */
+function mqttTermSetDi(d, on, from) {
+  const before = mqttTermDi(d);
+  d.cfg.di = on ? 1 : 0;
+  const h = d.state.diHist = d.state.diHist || [];
+  h.push({ t: S.sim.t, v: d.cfg.di }); if (h.length > MAX_SAMPLES) h.shift();
+  if (d.cfg.di !== before && typeof mqttPublishDiFeedback === 'function') mqttPublishDiFeedback(d, from);
+  return d.cfg.di;
+}
+
 function updateDiscrete() {
   /* 1) DO 模块通道来自线圈（主站/控制台写线圈即改变输出） */
   for (const d of S.devices) {
@@ -3907,7 +3988,7 @@ function tickSim(dt) {
       issue(d, job, medium === 'tcp' ? 'tcp' : 'rtu');
     }
   }
-  if (sim.t - S.chart.lastPush > 400) { S.chart.lastPush = sim.t; drawChart(); }
+  if (sim.t - S.chart.lastPush > 400) { S.chart.lastPush = sim.t; if (typeof drawChart === 'function') drawChart(); }
 }
 
 /* =========================================================================
@@ -4060,6 +4141,19 @@ function devValueBase(d) {
     };
   }
   if (def.kind === 'power') return { html: '<b>24V DC</b><span class="u">回路电源</span>', txt: '24V DC' };
+  /* MQTT I/O 终端：卡片同时给出 AI 值 / DI 按钮 / AO 值，输出小灯（LED/DO1）由 devValue 追加 */
+  if (d.type === 'mqttClient') {
+    const ch = (d.state.ch || [])[0];
+    const aiOk = ch && ch.val != null && isFinite(ch.val) && ch.ok !== false;
+    const aiTxt = aiOk ? Number(ch.val).toFixed(ch.digits == null ? 1 : ch.digits) + (ch.unit || '') : '—';
+    const di = mqttTermDi(d), ao = mqttTermAoPct(d), pw = powered(d);
+    return {
+      html: '<b>' + esc(aiTxt) + '</b><span class="u">AI</span>' +
+        ' <i class="sw-tg' + (di ? ' on' : '') + '" data-mqdi="' + esc(d.id) + '" title="点击切换 DI1 开关量输入">DI ' + (di ? '闭合' : '断开') + '</i>' +
+        ' <b class="ao-v' + (pw ? '' : ' off') + '" title="AO1 模拟量输出' + (pw ? '' : '（未供电，输出不动作）') + '">' + ao + '%</b><span class="u">AO</span>',
+      txt: aiTxt + ' · DI ' + (di ? '闭合' : '断开') + ' · AO ' + ao + '%'
+    };
+  }
   if (def.kind === 'io') {
     const ok = (d.state.ch || []).filter(c => c && c.ok).length;
     const n = (d.state.ch || []).filter(Boolean).length;
@@ -4651,6 +4745,16 @@ cardsEl.addEventListener('dblclick', e => {
   if (typeof needsConsole === 'function' && needsConsole(d) && typeof openConsole === 'function') openConsole(d.id);
 });
 cardsEl.addEventListener('click', e => {
+  const dg = e.target.closest('[data-mqdi]');
+  if (dg) {
+    e.stopPropagation();
+    const d = byId(dg.dataset.mqdi); if (!d) return;
+    const on = mqttTermSetDi(d, !mqttTermDi(d), 'card');
+    refreshCardsSoft(); drawWires(); save();
+    if (typeof cfgDrawerOpen === 'function' && cfgDrawerOpen() && S.activeDev === d.id && typeof renderConfig === 'function') renderConfig();
+    toast(d.name + ' DI1 ' + (on ? '闭合（1）' : '断开（0）'));
+    return;
+  }
   const tg = e.target.closest('.sw-tg');
   if (tg) {
     e.stopPropagation();
@@ -4951,7 +5055,7 @@ const CMDS = [
   { c: 'connect [Broker名] | disconnect | drop', u: 'MQTT 连接', need: d => hasPort(d, 'eth') && DEFS[d.type].role === 'client' },
   { c: 'sub <主题> [qos] | unsub <主题> | pub <主题> <载荷>', u: 'MQTT 订阅 / 发布', need: d => DEFS[d.type].role === 'client' },
   { c: 'will <主题> <载荷> | show mqtt', u: 'MQTT 遗嘱 / 状态', need: d => DEFS[d.type].role === 'client' },
-  { c: 'out [1|2] [on|off]', u: '查看 / 切换输出（指示灯 LED / 继电器 DO1）', need: d => !!(DEFS[d.type].outs || []).length },
+  { c: 'out [1|2|ao1|di] [on|off|0-100]', u: '查看 / 切换输出（LED / DO1 / DI1 / AO1）', need: d => !!(DEFS[d.type].outs || []).length },
   { c: 'show clients | show topics | show subs | clear retained', u: 'Broker 侧状态', need: d => DEFS[d.type].role === 'broker' },
   { c: 'set report <ms> | set topic <主题> | set qos <0|1|2>', u: '上报设置', need: d => !!d.cfg.mqtt },
   { c: 'rule show | rule add | rule coil | rule del', u: '规则引擎', need: d => DEFS[d.type].role === 'rule' },
@@ -5067,19 +5171,47 @@ function runCmd(line) {
   if (cmd === 'config' && typeof openConfig === 'function') { openConfig(d); return; }
   if (cmd === 'out') {
     const ods = DEFS[d.type].outs || [];
-    if (!ods.length) { termPrint('本设备没有输出通道（只有 MQTT 采集节点（ESP32） / MQTT 终端（模拟量）带指示灯与继电器）。', 'err'); return; }
+    const isIo = d.type === 'mqttClient';
+    if (!ods.length) { termPrint('本设备没有输出通道（只有 MQTT 采集节点（ESP32） / MQTT I/O 终端带指示灯、继电器或模拟量输出）。', 'err'); return; }
     const st = outState(d), pw = powered(d);
     if (!a[1]) {
       termPrint('输出通道（' + (pw ? '已供电' : '未供电') + '）：', 'hl');
       ods.forEach((o, i) => termPrint('  ' + (i + 1) + '  ' + (o.short + '  ').padEnd(5) + o.name +
         (o.port ? '（接 ' + o.port + '–COM）' : '（板载）') + '  ' + (outActive(d, o.k) ? 'ON' : 'OFF') +
         (st[o.k] && !pw ? '  ⚠ 未供电，输出不动作' : ''), outActive(d, o.k) ? 'ok' : 'dim'));
-      termPrint('  用 out <序号或 LED/DO1> <on|off> 切换', 'dim');
+      if (isIo) {
+        const sg = mqttTermAoSig(d);
+        termPrint('  ' + (ods.length + 1) + '  AO1   模拟量输出  ' + mqttTermAoPct(d) + '% → ' + sg.val.toFixed(sg.digits) + ' ' + sg.unit +
+          (pw ? '' : '  ⚠ 未供电，输出不动作') + '  [' + mqttTermAoMode(d) + ']', 'ok');
+        termPrint('  DI    开关量输入  DI1 = ' + (mqttTermDi(d) ? '闭合 (1)' : '断开 (0)') + '（卡片/抽屉按钮或 out di 切换）', 'dim');
+        termPrint('  用 out <序号或 LED/DO1> <on|off> 切换；out ao1 <0-100> 设 AO1；out di 切换 DI1', 'dim');
+      } else {
+        termPrint('  用 out <序号或 LED/DO1> <on|off> 切换', 'dim');
+      }
       return;
     }
     const k = String(a[1]).toLowerCase();
+    if (isIo && k === 'di') {
+      const on = mqttTermSetDi(d, !mqttTermDi(d), 'console');
+      applyCfgChange(d); save();
+      if (cfgDrawerOpen()) renderConfig();
+      termPrint('DI1 开关量输入 → ' + (on ? '闭合（1）' : '断开（0）') + '（已连接时立即发布到 DI1 主题）', 'ok');
+      return;
+    }
+    if (isIo && (k === 'ao1' || (/^\d+$/.test(k) && Number(k) === ods.length + 1))) {
+      if (a[2] == null || a[2] === '') { termPrint('用法：out ao1 <0-100>，例如 out ao1 50', 'err'); return; }
+      const val = Number(a[2]);
+      if (!isFinite(val) || val < 0 || val > 100) { termPrint('AO1 设定值应为 0–100 的数值（百分比）', 'err'); return; }
+      mqttTermSetAo(d, val, 'console');
+      applyCfgChange(d); save();
+      if (cfgDrawerOpen()) renderConfig();
+      const sg = mqttTermAoSig(d);
+      termPrint('模拟量输出 AO1 → ' + mqttTermAoPct(d) + '%（' + sg.val.toFixed(sg.digits) + ' ' + sg.unit + '）' +
+        (pw ? '' : '（设备未供电，实际输出不动作）'), pw ? 'ok' : 'warn');
+      return;
+    }
     const o = /^\d+$/.test(k) ? ods[Number(k) - 1] : ods.find(x => x.k === k || x.short.toLowerCase() === k);
-    if (!o) { termPrint('没有这个输出：' + a[1] + '（可用：' + ods.map((x, i) => (i + 1) + '/' + x.k).join('、') + '）', 'err'); return; }
+    if (!o) { termPrint('没有这个输出：' + a[1] + '（可用：' + ods.map((x, i) => (i + 1) + '/' + x.k).join('、') + (isIo ? '、ao1、di' : '') + '）', 'err'); return; }
     const on = a[2] == null ? !st[o.k] : mqttOnOff(a[2]);
     outSet(d, o.k, on);
     applyCfgChange(d); save();
@@ -5323,12 +5455,12 @@ const CMD_OWNER = {
   get: ' CoAP 节点', post: ' CoAP 节点', observe: ' CoAP 节点',
   join: ' LoRa 节点', uplink: ' LoRa 节点 / NB-IoT 节点',
   attach: ' NB-IoT 节点', sleep: ' NB-IoT 节点', wake: ' NB-IoT 节点',
-  connect: ' MQTT 采集节点 / MQTT 终端', pub: ' MQTT 采集节点 / MQTT 终端', will: ' MQTT 采集节点 / MQTT 终端', drop: ' MQTT 采集节点 / MQTT 终端', out: ' MQTT 采集节点 / MQTT 终端',
+  connect: ' MQTT 采集节点 / MQTT I/O 终端', pub: ' MQTT 采集节点 / MQTT I/O 终端', will: ' MQTT 采集节点 / MQTT I/O 终端', drop: ' MQTT 采集节点 / MQTT I/O 终端', out: ' MQTT 采集节点 / MQTT I/O 终端',
   rule: '规则引擎', map: '边缘网关',
   'show clients': ' MQTT Broker', 'show topics': ' MQTT Broker', 'show subs': ' MQTT Broker',
   'show nodes': ' OPC UA 服务器', 'show resources': ' CoAP 服务器', 'show objs': ' BACnet 设备',
   'show devices': ' LoRa 服务器', 'show link': ' NB-IoT 基站', 'show lora': ' LoRa 节点',
-  'show mqtt': ' MQTT 采集节点 / MQTT 终端', 'show signal': '变送器 / 采集模块'
+  'show mqtt': ' MQTT 采集节点 / MQTT I/O 终端', 'show signal': '变送器 / 采集模块'
 };
 cmdEl.addEventListener('keydown', e => {
   if (e.key === 'Enter') {
@@ -5498,7 +5630,8 @@ function drawChart() {
     const pts = (s.hist || []).filter(p => p && Number.isFinite(p.v)).slice(-140);
     const vs = pts.map(p => p.v).filter(v => Number.isFinite(v));
     if (vs.length > 1) {
-      const dlo = Math.min.apply(null, vs), dhi = Math.max.apply(null, vs);
+      const dlo = vs.reduce((a, x) => x < a ? x : a, Infinity);
+      const dhi = vs.reduce((a, x) => x > a ? x : a, -Infinity);
       const dspan = dhi - dlo, span = (max - min) || 1;
       if (dspan < span * 0.2) {
         const pad = Math.max(dspan * 0.6, span * 0.02, 0.5);
@@ -5583,6 +5716,7 @@ function loop(ts) {
   if (!S.sim.running) return;
   try {
     tickSim(dt);
+    const et = document.getElementById('simErrTag'); if (et && !et.hidden) et.hidden = true;
     document.getElementById('clkTime').textContent = clock(S.sim.t);
     if (wkMode === 'packets') updatePacketsLive();
     /* 卡片读数与连线流动状态要跟着仿真刷新：每 ~280ms 一次（拖动/连线手势期间让路，避免打断操作） */
@@ -5600,8 +5734,15 @@ function loop(ts) {
       });
     }
   } catch (e) {
-    /* 单帧出错只记一次，避免刷屏；仿真继续跑 */
-    if (!loop.__errNoted) { loop.__errNoted = true; console.error('[sim]', e); }
+    /* 仿真出错不能永久静默：控制台每 30 秒最多记一次，顶栏亮起「仿真异常」标记 */
+    const now = Date.now();
+    if (!loop.__errAt || now - loop.__errAt > 30000) {
+      loop.__errAt = now;
+      if (typeof console !== 'undefined') console.error('[sim]', e);
+      if (typeof toast === 'function') toast('仿真出错：' + ((e && e.message) || e));
+    }
+    const et = document.getElementById('simErrTag');
+    if (et) { et.hidden = false; et.title = '仿真异常：' + ((e && e.message) || e); }
   }
 }
 
@@ -5894,6 +6035,23 @@ function refreshCfgLive(d) {
       bindCfgMqUnsubs(d);
     }
     setHtml('cfgRecvLive', recvTopicsHTML(d));
+    if (d.type === 'mqttClient' && typeof mqttTermDi === 'function') {
+      const diBtn = document.getElementById('cfgDiToggle');
+      if (diBtn) {
+        const di = mqttTermDi(d);
+        diBtn.classList.toggle('on', !!di);
+        const txt = di ? 'DI1 闭合（1）→ 点击断开' : 'DI1 断开（0）→ 点击闭合';
+        if (diBtn.textContent !== txt) diBtn.textContent = txt;
+      }
+      const aoInp = document.getElementById('cfgAoInput');
+      if (aoInp && document.activeElement !== aoInp) aoInp.value = mqttTermAoPct(d);
+      const aoSig = document.getElementById('cfgAoSig');
+      if (aoSig) {
+        const sg = mqttTermAoSig(d);
+        const txt = sg.val.toFixed(sg.digits) + ' ' + sg.unit;
+        if (aoSig.textContent !== txt) aoSig.textContent = txt;
+      }
+    }
   }
   if (d.type === 'broker') {
     setHtml('cfgBrokerSubs', brokerSubsHTML(d));
@@ -5980,6 +6138,28 @@ function bindCfgMq(d) {
     mqttSub(d, topic, qos);
     applyCfgChange(d); renderConfig();
     toast('已订阅 ' + topic + '（QoS ' + qos + '）');
+  };
+  /* MQTT I/O 终端：DI1 按钮切换 / AO1 设定 */
+  const diBtn = $('cfgDiToggle');
+  if (diBtn) diBtn.onclick = () => {
+    const on = mqttTermSetDi(d, !mqttTermDi(d), 'config');
+    applyCfgChange(d); renderConfig();
+    toast(d.name + ' DI1 ' + (on ? '闭合（1）' : '断开（0）') + (mqttClientState(d).connected ? '，已发布' : ''));
+  };
+  const aoBtn = $('cfgAoSet');
+  if (aoBtn) aoBtn.onclick = () => {
+    const inp = $('cfgAoInput'), v = Number(inp && inp.value);
+    if (!isFinite(v) || (inp && String(inp.value).trim() === '')) return toast('请输入 0–100 的数值');
+    mqttTermSetAo(d, v, 'config');
+    applyCfgChange(d); renderConfig();
+    const sg = mqttTermAoSig(d);
+    toast('AO1 = ' + mqttTermAoPct(d) + '%（输出 ' + sg.val.toFixed(sg.digits) + ' ' + sg.unit + '）' + (mqttClientState(d).connected ? '，已发布' : ''));
+  };
+  const aoMode = $('cfgAoMode');
+  if (aoMode) aoMode.onchange = () => {
+    d.cfg.aoMode = aoMode.value === '0-10V' ? '0-10V' : '4-20mA';
+    applyCfgChange(d); renderConfig();
+    toast('AO1 输出类型：' + d.cfg.aoMode);
   };
   bindCfgMqUnsubs(d);
 }
@@ -6132,7 +6312,16 @@ function cfgSchema(d) {
     const m = d.cfg.mqtt;
     if (d.cfg.ip == null) d.cfg.ip = (DEFS[d.type].cfg && DEFS[d.type].cfg.ip) || '';
     if (m.brokerPort == null) m.brokerPort = 1883;
+    if (m.willTopic == null) m.willTopic = '';
+    if (m.willPayload == null) m.willPayload = '';
     if (!Array.isArray(m.subs)) m.subs = [];
+    if (d.type === 'mqttClient') {
+      if (!m.diTopic) m.diTopic = 'factory/line1/di1';
+      if (!m.aoTopic) m.aoTopic = 'factory/line1/ao1';
+      if (d.cfg.di == null) d.cfg.di = 0;
+      if (d.cfg.ao == null) d.cfg.ao = 0;
+      d.cfg.aoMode = d.cfg.aoMode === '0-10V' ? '0-10V' : '4-20mA';
+    }
     G.push({ title: 'MQTT 连接（本机 IP / Broker 地址与端口 / 账号）', fields: [
       txt('本机 IP', d.cfg, 'ip', { help: '客户端自己的 IP；显示在卡片型号行与 MQTT 报文的 IP:端口 列' }),
       txt('Broker IP', m, 'brokerIp', { help: '留空 = 自动找同网段 Broker；填了就必须和 Broker 的 IP 一致，写错会连接失败' }),
@@ -6145,34 +6334,48 @@ function cfgSchema(d) {
         return cs.connected ? '已连接 ' + ((byId(cs.brokerId) || {}).name || '') : '未连接（点下方「连接 Broker」或控制台 connect）';
       } }
     ], help: '真实 MQTT 客户端填的是 Broker 的 IP:端口（默认 1883）；IP 留空时自动找同网段 Broker。本机 IP 用来区分同网段的多台终端。' });
+    G.push({ title: 'MQTT 遗嘱（LWT，CONNECT 时声明）', fields: [
+      txt('遗嘱主题', m, 'willTopic', { help: '留空 = 不启用遗嘱；异常掉线 / 断链时由 Broker 代发' }),
+      txt('遗嘱消息', m, 'willPayload', { help: '通常写 offline；订阅该主题的客户端会收到' })
+    ], help: '真实 MQTT 在 CONNECT 报文的连接标志位（Will Flag）里声明遗嘱，Broker 在客户端非正常断开（异常掉线、keepalive 超时、断链）时代发；正常 DISCONNECT 不会发布。修改后重新连接生效。' });
     G.push({ title: 'MQTT 操作（不用命令行也能演示）',
       html: mqttOpsHTML(d),
-      help: '① 点「连接 Broker」→ ② 订阅表里的主题自动订阅，也可在「订阅」输入框手动订阅 → ③ 用「发布 PUBLISH」或其它设备向主题发数 → ④ 下面「收到的主题」出现最近值；订阅行选了联动输出时 DO1 / LED 立即动作。' });
+      help: '① 点「连接 Broker」→ ② 订阅表里的主题自动订阅，也可在「订阅」输入框手动订阅 → ③ 用「发布 PUBLISH」或其它设备向主题发数 → ④ 下面「收到的主题」出现最近值；订阅行选了联动输出时 DO1 / LED / AO1 立即动作。' });
     G.push({ title: '收到的主题（最近值，实时）', html: '<div id="cfgRecvLive">' + recvTopicsHTML(d) + '</div>' });
+    const isTerm = d.type === 'mqttClient';
     G.push({ title: 'MQTT 发布设置', q: {
-        '上报 Topic': '分层主题，用 / 分隔，如 factory/line1/temp。订阅方按同样的字符串或通配符订阅',
-        '上报周期 ms': '自动发布间隔，设 0 关闭自动上报',
+        '上报 Topic': isTerm ? 'AI1 通道的上报主题，如 factory/line1/ai，载荷为工程量数值' : '分层主题，用 / 分隔，如 factory/line1/temp。订阅方按同样的字符串或通配符订阅',
+        'AI1 上报 Topic': 'AI1 模拟量输入的上报主题，载荷为工程量数值（如 26.5）',
+        'DI1 上报 Topic': 'DI1 开关量输入的上报主题，载荷为 1 / 0（闭合 / 断开）',
+        'AO1 上报 Topic': 'AO1 模拟量输出的反馈主题，载荷为 0–100（百分比设定值）',
+        '上报周期 ms': '自动发布间隔，设 0 关闭周期上报（手动发布与变化即时上报仍可用）',
         'QoS': '0 最多一次（可能丢）/ 1 至少一次（可能重复）/ 2 恰好一次（开销最大）'
       }, fields: [
-      txt('上报 Topic', m, 'topic', { help: '支持 / 分层，如 factory/line1/temp' }),
-      num('上报周期 ms', m, 'report', { min: 200, step: 100, help: '设 0 关闭自动上报' }),
+      txt(isTerm ? 'AI1 上报 Topic' : '上报 Topic', m, 'topic', { help: '支持 / 分层，如 ' + (isTerm ? 'factory/line1/ai' : 'factory/line1/temp') }),
+      ...(isTerm ? [
+        txt('DI1 上报 Topic', m, 'diTopic', { help: '开关量输入 DI1 的发布主题；状态变化时立即发布一次，并按上报周期重发（载荷 1 / 0）' }),
+        txt('AO1 上报 Topic', m, 'aoTopic', { help: '模拟量输出 AO1 的反馈主题；设定值变化时立即发布一次，并按上报周期重发（载荷 0–100）' })
+      ] : []),
+      num('上报周期 ms', m, 'report', { min: 200, step: 100, help: '设 0 关闭周期上报' }),
       sel('QoS', m, 'qos', [[0, '0 · 最多一次'], [1, '1 · 至少一次'], [2, '2 · 恰好一次']])
-    ] });
+    ], help: isTerm ? 'MQTT I/O 终端把三路状态分别发布到独立主题：AI1（模拟量输入，来自 4–20mA / 0–10V 变送器）、DI1（开关量输入按钮）、AO1（模拟量输出设定值）。真实终端常用「每通道一个 Topic」或「单 Topic + JSON」两种方式，这里用每通道独立主题便于看板按数值画曲线。' : '' });
     /* 订阅列表：连上 Broker 后自动订阅这些主题（等价于业务代码里 connect 后 sub） */
     G.push({ title: 'MQTT 订阅（连上后自动订阅；可联动输出）',
       html: cfgTable('subs', [
-        { k: 'topic', label: '订阅主题', w: '122px' },
-        { k: 'qos', label: 'QoS', w: '42px' },
-        { k: 'out', label: '联动输出', type: 'select', w: '92px', options: () => [['', '不联动']].concat(
-          (def.outs || []).map(o => [o.k, o.name + (o.port ? ' ' + o.port : '')])) }
+        { k: 'topic', label: '订阅主题', w: '116px' },
+        { k: 'qos', label: 'QoS', w: '40px' },
+        { k: 'out', label: '联动输出', type: 'select', w: '108px', options: () => [['', '不联动']].concat(
+          (def.outs || []).map(o => [o.k, o.name + (o.port ? ' ' + o.port : '')]),
+          d.type === 'mqttClient' ? [['ao1', '模拟量输出 AO1']] : []) }
       ], m.subs || []),
       help: '支持 +（单层）与 #（多层）通配符；# 只能放最后，+ 必须独占一层。连接 Broker 后这张表会自动订阅；改表即刻同步（删掉/改名会退订旧主题）。' +
         '「联动输出」选 LED 或 DO1 后，收到消息即切换输出：载荷 0 / off / false / 空 = 断开，非 0 数字 / on / true（及其他非空字符）= 闭合。' +
+        'MQTT I/O 终端还可选「模拟量输出 AO1」：载荷为 0–100 的数值（如 40 → AO1 = 40%），非数值会被忽略并记一条告警。' +
         '继电器 DO1–COM 是干接点，可接指示灯（模块需先接 24V 电源）。',
       q: {
         '订阅主题': '要监听的主题，如 factory/line1/temp、factory/+/temp、factory/#',
         'QoS': '订阅时向 Broker 申请的等级，实际投递取 min(发布 QoS, 订阅 QoS)',
-        '联动输出': '收到匹配消息后动作的板载输出：不联动只记录；选指示灯（LED）点亮/熄灭；选继电器（DO1）闭合/断开 DO1–COM 干接点'
+        '联动输出': '收到匹配消息后动作的输出：不联动只记录；LED 点亮/熄灭；DO1 闭合/断开 DO1–COM；AO1 按数值设定模拟量输出（0–100%）'
       } });
     /* MQTT 节点 / 客户端的开关量输出：紧跟在订阅表下面，改完联动就能手动测试 */
     if (def.outs) {
@@ -6185,6 +6388,24 @@ function cfgSchema(d) {
         html: '<div class="cfg-do">' + rows + '</div>' +
           '<p class="cfg-help">' + (pw ? '' : '⚠ 设备未供电（PWR 接 +24V、GND 接地），输出不会动作。') +
           'LED 是板载指示灯；DO1 是继电器干接点（DO1–COM），可接指示灯验证。在「MQTT 订阅」表里选「联动输出」后收到消息自动切换；也可勾选这里手动测试。</p>' });
+    }
+    /* MQTT I/O 终端：DI1 开关量输入按钮 + AO1 模拟量输出值显示 */
+    if (d.type === 'mqttClient') {
+      const di = mqttTermDi(d), ao = mqttTermAoPct(d), sg = mqttTermAoSig(d), pw = powered(d);
+      G.push({ title: '开关量输入 DI1（按钮模拟）',
+        html: '<div class="cfg-mq-actions">' +
+          '<button class="btn sm' + (di ? ' on' : '') + '" id="cfgDiToggle">' + (di ? 'DI1 闭合（1）→ 点击断开' : 'DI1 断开（0）→ 点击闭合') + '</button>' +
+          '<span class="cfg-mq-st">' + (mqttClientState(d).connected ? '已连接：变化立即发布到 ' + esc(m.diTopic || 'factory/line1/di1') : '未连接：变化先保持本地，连接后按周期上报') + '</span></div>',
+        help: '真实开关量输入接按钮/干接点；这里用按钮模拟 0/1。点一下切换，也可点卡片读数行里的 DI 按钮。载荷 1=闭合、0=断开，既立即上报也按上报周期重发。' });
+      G.push({ title: '模拟量输出 AO1（值显示）',
+        html: '<div class="cfg-mq-row"><span class="lbl">AO1</span>' +
+          '<input id="cfgAoInput" type="number" min="0" max="100" step="1" value="' + ao + '" style="flex:0 0 76px" />' +
+          '<span class="cfg-mq-st">% → 实际输出 <b id="cfgAoSig">' + sg.val.toFixed(sg.digits) + ' ' + sg.unit + '</b></span>' +
+          '<button class="btn sm" id="cfgAoSet">设定 AO1</button>' +
+          '<select id="cfgAoMode" title="AO1 输出类型"><option value="4-20mA"' + (mqttTermAoMode(d) === '4-20mA' ? ' selected' : '') + '>4–20mA</option>' +
+          '<option value="0-10V"' + (mqttTermAoMode(d) === '0-10V' ? ' selected' : '') + '>0–10V</option></select></div>' +
+          '<p class="cfg-help">' + (pw ? '' : '⚠ 设备未供电（PWR 接 +24V、GND 接地），实际输出不动作；设定值仍显示与上报。') +
+          '0–100% 对应 4–20mA（或 0–10V）。可用订阅消息（订阅表「联动输出」选「模拟量输出 AO1」，载荷 0–100 数值）或控制台 <code>out ao1 50</code> 设定；同时作为看板 / 可视化终端的数据源（数值卡显示、曲线记录）。</p>' });
     }
   }
   /* 传感器：温湿度这类双路设备先选要编辑哪一路 */
@@ -6749,6 +6970,18 @@ function bindCfgEvents(d) {
       if (!f || !f.set) return;
       f.set(el.type === 'checkbox' ? el.checked : el.value);
       applyCfgChange(d);
+      /* 切换信号模型 / 输入类型后要重建抽屉，否则下面的参数组不会跟着换 */
+      /* 这些字段会改变"下面显示哪些参数"，改完必须重建抽屉，否则看起来像"换了模式什么都没变" */
+      /* 遗嘱字段改动后立即同步到当前会话 & Broker 登记的 will（重连时也会带上） */
+      if ((el.dataset.k === 'willTopic' || el.dataset.k === 'willPayload') && d.cfg.mqtt) {
+        const m2 = d.cfg.mqtt;
+        const w = m2.willTopic ? { topic: m2.willTopic, payload: m2.willPayload == null ? '' : m2.willPayload, qos: 0, retain: false } : null;
+        if (d.state.mq) d.state.mq.will = w;
+        const b2 = d.state.mq && d.state.mq.brokerId ? byId(d.state.mq.brokerId) : null;
+        if (b2 && b2.state && b2.state.mqb && b2.state.mqb.clients && b2.state.mqb.clients[d.id]) {
+          b2.state.mqb.clients[d.id].will = w ? Object.assign({}, w) : null;
+        }
+      }
       /* 切换信号模型 / 输入类型后要重建抽屉，否则下面的参数组不会跟着换 */
       /* 这些字段会改变"下面显示哪些参数"，改完必须重建抽屉，否则看起来像"换了模式什么都没变" */
       if (['editTarget', 'mode', 'gwMode'].includes(el.dataset.k) || /^chm\d+$/.test(el.dataset.k)) renderConfig();
@@ -7826,8 +8059,10 @@ function validTopicName(t) {
   t = String(t == null ? '' : t);
   return !!t && t.length <= 65535 && !/[#+]/.test(t);
 }
+/* 单字节格式化：十六进制两位（pad2 是十进制补零，不能用来格式化报文字节） */
+function hb(n) { return (Number(n) & 0xFF).toString(16).toUpperCase().padStart(2, '0'); }
 function asciiHex(s) {
-  return String(s).split('').map(c => pad2(c.charCodeAt(0).toString(16).toUpperCase())).join(' ');
+  return String(s).split('').map(c => hb(c.charCodeAt(0))).join(' ');
 }
 function hexAscii(hex) {
   return String(hex || '').split(' ').filter(Boolean).map(h => {
@@ -7837,6 +8072,17 @@ function hexAscii(hex) {
 }
 function lenBytes(n) { return [(n >> 8) & 255, n & 255]; }
 function pid() { return (S.nextId++ & 0xFFFF); }
+/* MQTT 剩余长度变长编码（1~4 字节）：大于 127 字节的报文必须用变长编码 */
+function mqttVarint(n) {
+  n = Math.max(0, Math.floor(Number(n) || 0));
+  const out = [];
+  do { let b = n % 128; n = Math.floor(n / 128); if (n > 0) b |= 0x80; out.push(b); } while (n > 0);
+  return out;
+}
+function mqttStrBytes(str) {
+  const b = asciiHex(String(str == null ? '' : str)).split(' ').filter(Boolean).map(x => parseInt(x, 16));
+  return { n: b.length, bytes: lenBytes(b.length).concat(b) };
+}
 
 /* ---------------- 控制报文构造（固定头 / 可变头 / 载荷） ---------------- */
 function mqttFrame(type, o) {
@@ -7847,19 +8093,50 @@ function mqttFrame(type, o) {
   const nTopic = String(topic).length, nPayload = pb ? pb.split(' ').length : 0;
   const F = (name, bytes, val, desc) => ({ name, bytes, val: String(val), desc: desc || '' });
   if (type === 1) {
-    const cid = o.cid || '', nc = cid.length;
-    const rem = 12 + nc;
-    const bytes = [0x10, rem, 0, 4].concat(asciiHex('MQTT').split(' ').map(x => parseInt(x, 16)),
-      [4, 2, 0, 60], lenBytes(nc), asciiHex(cid).split(' ').map(x => parseInt(x, 16)));
-    return { type, bytes, pid: 0, fields: [
+    const cid = String(o.cid == null ? '' : o.cid);
+    const keepAlive = Math.max(0, Math.min(65535, o.keepAlive == null ? 60 : Number(o.keepAlive) || 60));
+    const clean = o.clean !== false;
+    const user = o.user == null ? '' : String(o.user);
+    const pass = o.pass == null ? '' : String(o.pass);
+    const will = (o.will && o.will.topic) ? {
+      topic: String(o.will.topic),
+      payload: String(o.will.payload == null ? '' : o.will.payload),
+      qos: [0, 1, 2].includes(Number(o.will.qos)) ? Number(o.will.qos) : 0,
+      retain: !!o.will.retain
+    } : null;
+    /* 连接标志位：bit1 Clean Session、bit2 Will Flag、bit3-4 Will QoS、bit5 Will Retain、bit6 Password、bit7 Username */
+    let flags = 0;
+    if (clean) flags |= 0x02;
+    if (will) { flags |= 0x04 | (will.qos << 3) | (will.retain ? 0x20 : 0); }
+    if (pass) flags |= 0x40;
+    if (user) flags |= 0x80;
+    const cidS = mqttStrBytes(cid);
+    const willTopicS = will ? mqttStrBytes(will.topic) : null;
+    const willMsgS = will ? mqttStrBytes(will.payload) : null;
+    const userS = user ? mqttStrBytes(user) : null;
+    const passS = pass ? mqttStrBytes(pass) : null;
+    const body = [0, 4, 0x4D, 0x51, 0x54, 0x54, 4, flags].concat(lenBytes(keepAlive), cidS.bytes,
+      willTopicS ? willTopicS.bytes : [], willMsgS ? willMsgS.bytes : [],
+      userS ? userS.bytes : [], passS ? passS.bytes : []);
+    const rl = mqttVarint(body.length);
+    const flagTxt = ['Clean Session=' + (clean ? 1 : 0), will ? 'Will=1 QoS' + will.qos + (will.retain ? ' Retain' : '') : 'Will=0',
+      user ? 'Username=1' : '', pass ? 'Password=1' : ''].filter(Boolean).join(' · ');
+    const fs = [
       F('固定头', '10', 'CONNECT', 'MQTT 3.1.1 连接请求'),
-      F('剩余长度', pad2(rem), String(rem), '后续可变头 + 载荷字节数'),
+      F('剩余长度', rl.map(hb).join(' '), String(body.length), '可变头 + 载荷字节数（变长编码）'),
       F('协议名', '00 04 4D 51 54 54', 'MQTT', '2 字节长度 + 4 字节 ASCII'),
       F('协议级别', '04', '3.1.1', '04 = MQTT 3.1.1'),
-      F('连接标志', '02', 'Clean Session', '0x02 = 清理会话'),
-      F('保活时间', '00 3C', '60 s', '客户端承诺的最大空闲间隔'),
-      F('客户端 ID', lenBytes(nc).map(pad2).join(' '), cid, 'Broker 用它识别客户端')
-    ], desc: 'CONNECT  cid=' + cid };
+      F('连接标志', hb(flags), '0x' + hb(flags) + ' · ' + flagTxt, 'bit1 Clean Session · bit2 Will · bit3-4 Will QoS · bit5 Will Retain · bit6 Password · bit7 Username'),
+      F('保活时间', lenBytes(keepAlive).map(hb).join(' '), keepAlive + ' s', '客户端承诺的最大空闲间隔；1.5 倍时间内无报文 Broker 判掉线'),
+      F('客户端 ID', lenBytes(cidS.n).map(hb).join(' '), cid, 'Broker 用它识别客户端（Clean Session=1 时不能为空）')
+    ];
+    if (will) {
+      fs.push(F('遗嘱主题', lenBytes(willTopicS.n).map(hb).join(' '), will.topic, 'Will Flag=1 才有；异常掉线时 Broker 代发'));
+      fs.push(F('遗嘱消息', lenBytes(willMsgS.n).map(hb).join(' '), will.payload, 'Will QoS ' + will.qos + (will.retain ? ' · Retain' : '')));
+    }
+    if (user) fs.push(F('用户名', lenBytes(userS.n).map(hb).join(' '), user, 'CONNECT 载荷中的 User Name'));
+    if (pass) fs.push(F('密码', lenBytes(passS.n).map(hb).join(' '), String(pass).replace(/./g, '•'), 'CONNECT 载荷中的 Password（显示掩码）'));
+    return { type, bytes: [0x10].concat(rl, body), pid: 0, fields: fs, desc: 'CONNECT  cid=' + cid + (will ? ' will=' + will.topic : '') };
   }
   if (type === 2) {
     return { type, bytes: [0x20, 0x02, 0x00, o.code || 0], pid: 0, fields: [
@@ -7874,25 +8151,26 @@ function mqttFrame(type, o) {
     const first = 0x30 | (qos << 1) | retain;
     const withId = qos > 0;
     const rem = 2 + nTopic + (withId ? 2 : 0) + nPayload;
-    const bytes = [first, rem].concat(lenBytes(nTopic),
+    const rl = mqttVarint(rem);
+    const bytes = [first].concat(rl, lenBytes(nTopic),
       tb.split(' ').filter(Boolean).map(x => parseInt(x, 16)),
       (withId ? lenBytes(tid) : []),
       pb.split(' ').filter(Boolean).map(x => parseInt(x, 16)));
     const fs = [
-      F('固定头', pad2(first), MQTT_PKT_NAME[3], 'QoS ' + qos + (retain ? ' · Retain' : '')),
-      F('剩余长度', pad2(rem), String(rem), '主题 + 标识符 + 载荷'),
-      F('主题长度', lenBytes(nTopic).map(pad2).join(' '), String(nTopic), 'UTF-8 字节数'),
+      F('固定头', hb(first), MQTT_PKT_NAME[3], 'QoS ' + qos + (retain ? ' · Retain' : '')),
+      F('剩余长度', rl.map(hb).join(' '), String(rem), '主题 + 标识符 + 载荷（变长编码）'),
+      F('主题长度', lenBytes(nTopic).map(hb).join(' '), String(nTopic), 'UTF-8 字节数'),
       F('主题名', tb || '—', topic, '发布主题，支持 / 分层')
     ];
-    if (withId) fs.push(F('报文标识符', lenBytes(tid).map(pad2).join(' '), String(tid), 'QoS>0 才有，用于 ACK 配对'));
+    if (withId) fs.push(F('报文标识符', lenBytes(tid).map(hb).join(' '), String(tid), 'QoS>0 才有，用于 ACK 配对'));
     fs.push(F('载荷', pb || '—', payload, hexAscii(pb) + '（ASCII）'));
     return { type, bytes, pid: tid, fields: fs, desc: 'PUBLISH ' + topic + ' QoS' + qos + (retain ? ' Retain' : '') + ' "' + payload + '"' };
   }
   if ([4, 5, 6, 7].includes(type)) {
     const fs = [
-      F('固定头', pad2({ 4: 0x40, 5: 0x50, 6: 0x62, 7: 0x70 }[type]), MQTT_PKT_NAME[type], 'QoS 握手报文'),
+      F('固定头', hb({ 4: 0x40, 5: 0x50, 6: 0x62, 7: 0x70 }[type]), MQTT_PKT_NAME[type], 'QoS 握手报文'),
       F('剩余长度', '02', '2', '仅含报文标识符'),
-      F('报文标识符', lenBytes(tid).map(pad2).join(' '), String(tid), '与对应 PUBLISH 配对')
+      F('报文标识符', lenBytes(tid).map(hb).join(' '), String(tid), '与对应 PUBLISH 配对')
     ];
     return { type, bytes: [{ 4: 0x40, 5: 0x50, 6: 0x62, 7: 0x70 }[type], 2].concat(lenBytes(tid)), pid: tid, fields: fs,
       desc: MQTT_PKT_NAME[type] + ' pid=' + tid };
@@ -7901,14 +8179,15 @@ function mqttFrame(type, o) {
     const qos = o.qos || 0;
     const subPid = o.pid == null ? 1 : o.pid;
     const rem = 2 + 2 + nTopic + (type === 8 ? 1 : 0);
-    const bytes = [type === 8 ? 0x82 : 0xA2, rem].concat(lenBytes(subPid), lenBytes(nTopic),
+    const rl = mqttVarint(rem);
+    const bytes = [type === 8 ? 0x82 : 0xA2].concat(rl, lenBytes(subPid), lenBytes(nTopic),
       tb.split(' ').filter(Boolean).map(x => parseInt(x, 16)), (type === 8 ? [qos] : []));
     return { type, bytes, pid: subPid, fields: [
       F('固定头', type === 8 ? '82' : 'A2', MQTT_PKT_NAME[type], '第 2 位 QoS=1'),
-      F('剩余长度', pad2(rem), String(rem), ''),
-      F('报文标识符', lenBytes(subPid).map(pad2).join(' '), String(subPid), '订阅请求 ID，SUBACK / UNSUBACK 原样返回'),
+      F('剩余长度', rl.map(hb).join(' '), String(rem), ''),
+      F('报文标识符', lenBytes(subPid).map(hb).join(' '), String(subPid), '订阅请求 ID，SUBACK / UNSUBACK 原样返回'),
       F('主题过滤器', tb || '—', topic, '可含 + / # 通配符'),
-      ...(type === 8 ? [F('请求 QoS', pad2(qos), String(qos), '0/1/2')] : [])
+      ...(type === 8 ? [F('请求 QoS', hb(qos), String(qos), '0/1/2')] : [])
     ], desc: MQTT_PKT_NAME[type] + ' ' + topic + (type === 8 ? ' qos' + qos : '') };
   }
   if (type === 9 || type === 11) {
@@ -7919,8 +8198,8 @@ function mqttFrame(type, o) {
     return { type, bytes, pid: subPid, fields: [
       F('固定头', type === 9 ? '90' : 'B0', MQTT_PKT_NAME[type], '订阅 / 取消订阅应答'),
       F('剩余长度', type === 9 ? '03' : '02', type === 9 ? '3' : '2', ''),
-      F('报文标识符', lenBytes(subPid).map(pad2).join(' '), String(subPid), '与请求配对'),
-      ...(type === 9 ? [F('返回码', pad2(o.qos || 0), 'QoS ' + (o.qos || 0), '0/1/2=授予，0x80=失败')]
+      F('报文标识符', lenBytes(subPid).map(hb).join(' '), String(subPid), '与请求配对'),
+      ...(type === 9 ? [F('返回码', hb(o.qos || 0), 'QoS ' + (o.qos || 0), '0/1/2=授予，0x80=失败')]
         : [F('返回码', '—', '取消完成', 'UNSUBACK')])
     ], desc: MQTT_PKT_NAME[type] + ' ' + (topic || '') };
   }
@@ -7933,7 +8212,7 @@ function logMQTT(dir, src, dst, fr, extra) {
   const dstAddr = dst && dst.cfg && dst.cfg.ip ? ipPort(dst, !isSrv(dst)) : '';
   return logPkt(Object.assign({
     dir, medium: 'mqtt', src: src.name, srcId: src.id, dst: dst ? dst.name : '—', dstId: dst ? dst.id : '',
-    srcAddr, dstAddr, hex: fr.bytes.map(pad2).join(' '), fields: fr.fields, ok: true,
+    srcAddr, dstAddr, hex: fr.bytes.map(hb).join(' '), fields: fr.fields, ok: true,
     desc: fr.desc, status: 'ok', note: ''
   }, extra || {}));
 }
@@ -7944,7 +8223,53 @@ function logRule(src, name, fields, note, status) {
 }
 
 /* ---------------- 连接 / 订阅 / 发布 ---------------- */
+/* 遗嘱（LWT）：配置里有 willTopic 就用配置，否则兼容控制台 will 命令写入的运行态 cs.will */
+function mqttWillOf(d) {
+  const m = (d && d.cfg && d.cfg.mqtt) || {};
+  if (m.willTopic) {
+    const q = [0, 1, 2].includes(Number(m.willQos)) ? Number(m.willQos) : 0;
+    return { topic: String(m.willTopic), payload: String(m.willPayload == null ? '' : m.willPayload), qos: q, retain: !!m.willRetain };
+  }
+  const cs = d && d.state && d.state.mq;
+  return cs && cs.will ? cs.will : null;
+}
+/* 链路检查：客户端与 Broker 必须还在同一以太网段（网线 / 交换机断开则 TCP 不通） */
+function mqttLinkOk(c, b) {
+  try { return typeof linked === 'function' ? !!linked(c, b) : true; } catch (e) { return true; }
+}
+function mqttLinkCheck(c, b, what) {
+  if (mqttLinkOk(c, b)) return true;
+  logPkt({ dir: 'TX', medium: 'mqtt', src: c.name, srcId: c.id, dst: b ? b.name : '—', dstId: b ? b.id : '',
+    hex: 'TIMEOUT', fields: [{ name: 'TCP 连接', bytes: '—', val: '中断', desc: '客户端与 Broker 之间链路不通' }],
+    ok: false, desc: what + ' 失败：链路中断', status: 'err',
+    note: '客户端与 Broker 之间的以太网链路不通（网线 / 交换机断开）。真实 MQTT 客户端会在 keepalive 超时后重连；这里立即判定掉线，清理会话并按遗嘱（LWT）处理。' });
+  mqttEndSession(c, b, true, 'LWT 遗嘱触发：' + c.name + ' 与 Broker 断链，Broker 代替它发布遗嘱主题。');
+  termPrint(what + ' 失败：与 Broker 的连接已中断（检查网线 / 交换机）', 'err');
+  return false;
+}
+/* 结束会话：Clean Session 移除 Broker 侧的订阅与在线记录；异常结束时由 Broker 代发遗嘱 */
+function mqttEndSession(c, b, abnormal, willNote) {
+  const cs = mqttClientState(c);
+  const bs = b ? mqttBrokerState(b) : null;
+  if (bs) {
+    const cli = bs.clients[c.id];
+    bs.subs = bs.subs.filter(s => s.dev !== c.id);
+    if (abnormal) {
+      const will = (cli && cli.will) || cs.will;
+      if (will) brokerInternalPub(b, will.topic, will.payload, will.qos || 0,
+        willNote || ('LWT 遗嘱触发：' + c.name + ' 异常掉线，Broker 代替它发布遗嘱主题。'));
+    }
+    delete bs.clients[c.id];
+  }
+  cs.connected = false; cs.brokerId = ''; cs.subs = []; cs.autoDone = false; cs.autoTopics = [];
+}
 function mqttConnect(c) {
+  if (c.type === 'mqttClient' && typeof powered === 'function' && !powered(c)) {
+    logPkt({ dir: 'TX', medium: 'mqtt', src: c.name, srcId: c.id, dst: '—', hex: 'TIMEOUT', fields: [],
+      ok: false, desc: 'CONNECT 失败：设备未供电', status: 'err',
+      note: 'MQTT I/O 终端是有源设备：需要 24V 供电（PWR 接 +24V、GND 接地）才能启动网卡连接 Broker。' });
+    c.state.err++; termPrint('连接失败：设备未供电（PWR 接 +24V、GND 接地）', 'err'); return false;
+  }
   const b = mqttBrokerOf(c);
   if (!b) {
     const why = mqttConnectMissNote(c);
@@ -7954,16 +8279,17 @@ function mqttConnect(c) {
   }
   const cs = mqttClientState(c), bs = mqttBrokerState(b);
   const m = c.cfg && c.cfg.mqtt;
-  /* 真实 MQTT 客户端在 CONNECT 里带 ClientId（默认设备名，可在配置里改） */
+  /* 真实 MQTT 客户端在 CONNECT 里带 ClientId（默认设备名，可在配置里改）、遗嘱与账号 */
   const cid = String((m && m.cid) || '').trim() || c.name;
-  const fr = mqttFrame(1, { cid });
-  /* Broker 设了账号密码时，客户端 CONNECT 必须带对：否则 CONNACK 返回 4（用户名或密码错误）*/
   const bUser = (b.cfg && b.cfg.user) || '';
   const cUser = (m && m.user) || '';
   const cPass = (m && m.pass) || '';
+  const will = mqttWillOf(c);
+  const fr = mqttFrame(1, { cid, user: cUser, pass: cPass, will, clean: true, keepAlive: 60 });
+  /* Broker 设了账号密码时，客户端 CONNECT 必须带对：否则 CONNACK 返回 4（用户名或密码错误）*/
   if (bUser) {
     const okUser = cUser === bUser && cPass === ((b.cfg && b.cfg.pass) || '');
-    logMQTT('TX', c, b, fr, { note: '客户端发起 CONNECT：协议 3.1.1，ClientId=' + cid + '，带用户名「' + (cUser || '（空）') + '」与密码。' });
+    logMQTT('TX', c, b, fr, { note: '客户端发起 CONNECT：协议 3.1.1，ClientId=' + cid + '，带用户名「' + (cUser || '（空）') + '」与密码' + (will ? '，并声明遗嘱 ' + will.topic : '') + '。' });
     if (!okUser) {
       const rej = mqttFrame(2, {});
       rej.bytes[3] = 4;
@@ -7974,7 +8300,8 @@ function mqttConnect(c) {
       return false;
     }
   } else {
-    logMQTT('TX', c, b, fr, { note: '客户端发起 CONNECT：协议 3.1.1，ClientId=' + cid + '，Clean Session=1，保活 60s（Broker 未启用账号）。' });
+    logMQTT('TX', c, b, fr, { note: '客户端发起 CONNECT：协议 3.1.1，ClientId=' + cid + '，Clean Session=1，保活 60s' +
+      (will ? '，声明遗嘱 ' + will.topic : '') + '（Broker 未启用账号）。' });
   }
   /* MQTT-3.1.4-2：同一个 ClientId 重复接入时，Broker 会断开旧连接（并发布旧连接的遗嘱） */
   const dupId = Object.keys(bs.clients).find(id => id !== c.id && bs.clients[id].cid === cid);
@@ -7993,10 +8320,13 @@ function mqttConnect(c) {
       'ClientId 冲突踢掉旧连接 ' + (old ? old.name : dupId) + '：Broker 发布旧连接的遗嘱。');
     termPrint('ClientId 冲突：旧连接 ' + (old ? old.name : dupId) + ' 已被断开。', 'warn');
   }
+  /* 同一设备重连也按 Clean Session 清掉旧订阅与旧在线记录，避免已删除的订阅残留 */
+  bs.subs = bs.subs.filter(s => s.dev !== c.id);
   const ack = mqttFrame(2, {});
   logMQTT('RX', b, c, ack, { note: 'Broker 返回 CONNACK 0x00：连接被接受' + (bUser ? '（账号校验通过）' : '。') });
-  bs.clients[c.id] = { name: c.name, cid, at: S.sim.t, subs: [], will: cs.will ? Object.assign({}, cs.will) : null };
+  bs.clients[c.id] = { name: c.name, cid, at: S.sim.t, subs: [], will: will ? Object.assign({}, will) : null };
   cs.connected = true; cs.brokerId = b.id; cs.subs = []; cs.cid = cid;
+  cs.will = will ? Object.assign({}, will) : null;
   cs.autoDone = false;   /* 连上后把配置的订阅表同步一次（之后手动 unsub 不会被自动加回来） */
   cs.autoTopics = [];
   c.state.lastRx = S.sim.t; c.state.ok++;
@@ -8007,24 +8337,19 @@ function mqttDisconnect(c, abnormal) {
   const cs = mqttClientState(c);
   if (!cs.connected) return termPrint('当前未连接 Broker。', 'warn');
   const b = byId(cs.brokerId);
-  const fr = mqttFrame(14, {});
-  logMQTT('TX', c, b, fr, { note: abnormal ? '连接异常断开（非 DISCONNECT 报文）：Broker 触发遗嘱。' : '客户端主动断开。' });
-  const bs = b ? mqttBrokerState(b) : null;
-  if (bs) {
-    const cli = bs.clients[c.id];
-    /* Clean Session=1：连接断开后，Broker 立刻清掉这个客户端的所有订阅，离线后不再收消息 */
-    bs.subs = bs.subs.filter(s => s.dev !== c.id);
-    if (abnormal) {
-      const will = cs.will || (cli && cli.will);
-      if (will) {
-        brokerInternalPub(b, will.topic, will.payload, will.qos || 0,
-          'LWT 遗嘱触发：' + c.name + ' 异常掉线，Broker 代替它发布遗嘱主题。');
-      }
-    }
-    delete bs.clients[c.id];
+  if (abnormal) {
+    /* 异常掉线：客户端没有发 DISCONNECT，等价于 TCP 连接异常断开（RST/超时），由 Broker 触发遗嘱 */
+    logPkt({ dir: 'TX', medium: 'mqtt', src: c.name, srcId: c.id, dst: b ? b.name : '—', dstId: b ? b.id : '',
+      srcAddr: c.cfg && c.cfg.ip ? ipPort(c, true) : '', dstAddr: b && b.cfg && b.cfg.ip ? ipPort(b, false) : '',
+      hex: 'RST', fields: [{ name: 'TCP 连接', bytes: 'RST', val: '异常中断', desc: '没有 DISCONNECT 控制报文' }],
+      ok: false, desc: '连接异常中断（未发送 DISCONNECT）', status: 'warn',
+      note: '客户端异常掉线：没有发送 DISCONNECT，Broker 判定连接异常并按 CONNECT 登记的遗嘱（LWT）代发消息；Clean Session 下同时清理该客户端订阅。' });
+  } else {
+    logMQTT('TX', c, b, mqttFrame(14, {}), { note: '客户端发送 DISCONNECT 主动断开（正常断开不触发遗嘱）。' });
   }
-  cs.connected = false; cs.brokerId = ''; cs.subs = []; cs.autoDone = false; cs.autoTopics = [];
-  termPrint(abnormal ? '连接已断开（异常掉线）。' : '已断开连接。', 'warn');
+  /* Clean Session=1：连接断开后，Broker 立刻清掉这个客户端的所有订阅与在线记录，离线后不再收消息 */
+  mqttEndSession(c, b, !!abnormal);
+  termPrint(abnormal ? '连接已异常断开（Broker 已按遗嘱处理）。' : '已断开连接。', 'warn');
   return true;
 }
 function mqttSub(c, topic, qos) {
@@ -8033,6 +8358,7 @@ function mqttSub(c, topic, qos) {
   const cs = mqttClientState(c);
   if (!cs.connected) return termPrint('请先 connect <Broker>。', 'err');
   const b = byId(cs.brokerId); if (!b) return termPrint('Broker 已不存在。', 'err');
+  if (!mqttLinkCheck(c, b, 'SUBSCRIBE')) return false;
   qos = [0, 1, 2].includes(Number(qos)) ? Number(qos) : 0;
   const bs = mqttBrokerState(b);
   const sid = pid();
@@ -8059,6 +8385,7 @@ function mqttUnsub(c, topic) {
   const cs = mqttClientState(c);
   if (!cs.connected) return termPrint('请先 connect <Broker>。', 'err');
   const b = byId(cs.brokerId); if (!b) return;
+  if (!mqttLinkCheck(c, b, 'UNSUBSCRIBE')) return false;
   const bs = mqttBrokerState(b);
   const uid2 = pid();
   logMQTT('TX', c, b, mqttFrame(10, { topic, pid: uid2 }), { note: 'UNSUBSCRIBE：报文 ID=' + uid2 + '。' });
@@ -8091,7 +8418,6 @@ function deliver(b, sub, topic, payload, qos, retained) {
   logMQTT('RX', b, sub, fr, extra);
   sub.state.lastRx = S.sim.t; sub.state.ok++;
   recordTopic(sub, topic, payload, qos);
-  mqttApplyOutputs(sub, topic, payload);
   /* 订阅端确认：真实 MQTT 的 QoS 握手不是只发生在发布端↔Broker，Broker→订阅端同样要 ACK */
   if (qos === 1) {
     logMQTT('TX', sub, b, mqttFrame(4, { pid: mid }), { note: '订阅端收到 QoS 1 消息，回 PUBACK 确认（至少一次）。' });
@@ -8100,6 +8426,8 @@ function deliver(b, sub, topic, payload, qos, retained) {
     logMQTT('RX', b, sub, mqttFrame(6, { pid: mid }), { note: 'Broker 回 PUBREL（释放）。' });
     logMQTT('TX', sub, b, mqttFrame(7, { pid: mid }), { note: '订阅端回 PUBCOMP（完成）：恰好一次投递。' });
   }
+  /* 协议握手完成后再执行设备动作（订阅联动 / 模拟量设定），更接近真实客户端的处理顺序 */
+  mqttApplyOutputs(sub, topic, payload);
   return true;
 }
 /* 订阅载荷 → 开关量：0 / off / false / 空 = 断开；非 0 数字、on / true、其他非空字符串 = 闭合 */
@@ -8112,20 +8440,49 @@ function mqttOnOff(payload) {
   if (isFinite(n)) return n !== 0;
   return true;
 }
-/* 订阅表里选了「联动输出」的行：收到匹配主题的 PUBLISH 后切换设备输出（LED / 继电器 DO1） */
+/* 订阅表里选了「联动输出」的行：收到匹配主题的 PUBLISH 后执行动作
+   LED / DO1 走开关量（on/off）；MQTT I/O 终端的 AO1 按 0–100 数值设定模拟量输出 */
 function mqttApplyOutputs(sub, topic, payload) {
   const defs = (typeof outDefs === 'function') ? outDefs(sub) : [];
-  if (!defs.length) return;
   const m = sub.cfg && sub.cfg.mqtt;
   if (!m || !Array.isArray(m.subs)) return;
+  const pw = powered(sub);
   let changed = false;
   for (const s of m.subs) {
     if (!s || !s.out) continue;
     if (!topicMatch(s.topic, topic)) continue;
+    /* 模拟量输出 AO1：只接受数值载荷（0–100%） */
+    if (s.out === 'ao1' && sub.type === 'mqttClient') {
+      const raw = String(payload == null ? '' : payload).trim();
+      const val = Number(raw);
+      const baseFields = [
+        { name: '订阅', bytes: '—', val: s.topic, desc: '命中的订阅行（可含 + / #）' },
+        { name: '消息', bytes: '—', val: topic + ' = ' + payload, desc: 'Broker 转发来的 PUBLISH' }
+      ];
+      if (raw === '' || !isFinite(val)) {
+        logPkt({ dir: 'ACT', medium: 'rule', src: sub.name, srcId: sub.id, dst: '模拟量输出 AO1', dstId: '', hex: '', fields: baseFields.concat([
+            { name: '输出', bytes: '—', val: 'AO1 保持不变', desc: 'AO1 模拟量输出需要 0–100 的数值载荷' }]),
+          ok: false, desc: '订阅联动忽略：' + topic + ' = ' + payload + '（AO1 需要 0–100 数值）', status: 'warn',
+          note: 'MQTT I/O 终端 AO1 是模拟量输出，订阅载荷必须是 0–100 的数值（如 40 表示 40%）；文本/开关量只对 LED / DO1 有效。' });
+        continue;
+      }
+      if (typeof mqttTermSetAo !== 'function') continue;
+      const before = typeof mqttTermAoPct === 'function' ? mqttTermAoPct(sub) : null;
+      mqttTermSetAo(sub, val, 'subscribe');
+      changed = true;
+      const pct = mqttTermAoPct(sub), sg = mqttTermAoSig(sub);
+      logPkt({ dir: 'ACT', medium: 'rule', src: sub.name, srcId: sub.id, dst: '模拟量输出 AO1', dstId: '', hex: '', fields: baseFields.concat([
+          { name: '输出', bytes: '—', val: 'AO1 = ' + pct + '% → ' + sg.val.toFixed(sg.digits) + ' ' + sg.unit,
+            desc: pw ? '已执行' + (before != null ? '（原 ' + before + '%）' : '') : '设备未供电，逻辑置位但实际输出不动作' }]),
+        ok: pw, desc: '订阅联动：' + topic + ' = ' + payload + ' → 模拟量输出 AO1 ' + pct + '%（' + sg.val.toFixed(sg.digits) + sg.unit + '）',
+        status: pw ? 'ok' : 'warn',
+        note: pw ? 'MQTT 消息把 AO1 设为 ' + pct + '%（' + sg.val.toFixed(sg.digits) + ' ' + sg.unit + '），并回发 AO1 反馈主题；看板/可视化终端可绑定 AO1 数值卡。'
+          : 'AO1 设定值已改为 ' + pct + '%，但设备未接 24V 电源（PWR 接 +24V、GND 接地），实际输出不会动作。' });
+      continue;
+    }
     const o = defs.find(x => x.k === s.out);
     if (!o) continue;
     const on = mqttOnOff(payload);
-    const pw = powered(sub);
     outSet(sub, o.k, on);
     changed = true;
     logPkt({
@@ -8152,6 +8509,7 @@ function mqttPub(c, topic, payload, qos, retain, silent) {
   const cs = mqttClientState(c);
   if (!cs.connected) return termPrint('请先 connect <Broker>。', 'err');
   const b = byId(cs.brokerId); if (!b) return;
+  if (!mqttLinkCheck(c, b, 'PUBLISH')) return false;
   qos = [0, 1, 2].includes(Number(qos)) ? Number(qos) : 0;
   if (payload == null) payload = '';
   const id = pid();
@@ -8184,17 +8542,24 @@ function brokerRoute(b, topic, payload, qos, retain, fr) {
   /* 历史曲线只收数值点：文本载荷不能塞 null（否则曲线会拖出一条掉到底部的假线） */
   if (isFinite(num)) {
     rec.hist.push({ t: S.sim.t, v: num });
-    if (rec.hist.length > 200) rec.hist.shift();
+    if (rec.hist.length > MAX_SAMPLES) rec.hist.shift();
   }
   if (retain) {
-    bs.retained[topic] = { payload, qos, t: S.sim.t };
-    termPrint('Broker 已保留该主题的最后一条消息。', 'dim');
+    if (String(payload) === '') {
+      /* MQTT 3.1.1：Retain=1 且载荷为空 = 删除该主题的保留消息 */
+      delete bs.retained[topic];
+      termPrint('Broker 已清除该主题的保留消息（Retain + 空载荷）。', 'dim');
+    } else {
+      bs.retained[topic] = { payload, qos, t: S.sim.t };
+      termPrint('Broker 已保留该主题的最后一条消息。', 'dim');
+    }
   }
   const matched = bs.subs.filter(s => topicMatch(s.topic, topic));
   if (!matched.length) {
     logMQTT('RX', b, null, mqttFrame(3, { topic, payload, qos, retain }), {
       desc: 'PUBLISH ' + topic + ' 无匹配订阅者', status: 'warn',
-      note: '没有客户端订阅匹配的主题。QoS 0 的消息就此丢弃；检查 Topic 是否拼错。'
+      note: retain ? '当前没有客户端订阅匹配的主题；消息已作为 Retain 保留，之后新订阅该主题的客户端会立即收到。'
+        : '没有客户端订阅匹配的主题。QoS 0 的消息就此丢弃；检查 Topic 是否拼错。'
     });
   }
   matched.forEach(s => {
@@ -8292,6 +8657,31 @@ function mqttAutoSubs(d) {
   }
   cs.autoTopics = next;
 }
+/* MQTT I/O 终端：DI1 / AO1 变化时立即发布一次反馈（不等上报周期；真实终端通常边沿触发 + 周期心跳） */
+function mqttPublishDiFeedback(d, why) {
+  if (!d || d.type !== 'mqttClient') return false;
+  const m = d.cfg && d.cfg.mqtt; if (!m) return false;
+  if (typeof powered === 'function' && !powered(d)) return false;
+  const cs = mqttClientState(d);
+  if (!cs.connected) return false;
+  const topic = m.diTopic || 'factory/line1/di1';
+  if (!validTopicName(topic)) return false;
+  const ok = mqttPub(d, topic, String(mqttTermDi(d)), m.qos || 0, false, true);
+  if (ok && typeof updatePacketsLive === 'function') updatePacketsLive();
+  return !!ok;
+}
+function mqttPublishAoFeedback(d, why) {
+  if (!d || d.type !== 'mqttClient') return false;
+  const m = d.cfg && d.cfg.mqtt; if (!m) return false;
+  if (typeof powered === 'function' && !powered(d)) return false;
+  const cs = mqttClientState(d);
+  if (!cs.connected) return false;
+  const topic = m.aoTopic || 'factory/line1/ao1';
+  if (!validTopicName(topic)) return false;
+  const ok = mqttPub(d, topic, String(Math.round(mqttTermAoPct(d) * 10) / 10), m.qos || 0, false, true);
+  if (ok && typeof updatePacketsLive === 'function') updatePacketsLive();
+  return !!ok;
+}
 function mqttAutoReport(dt) {
   for (const d of S.devices) {
     /* 串口服务器走自己的 serialGatewayTick（按 485 从站逐台发布），这里跳过 */
@@ -8299,13 +8689,27 @@ function mqttAutoReport(dt) {
     const m = d.cfg.mqtt; if (!m) continue;
     const cs = mqttClientState(d);
     if (!cs.connected) continue;
-    /* 订阅同步与自动上报分开：report=0 只关闭周期上报，不影响接收命令 */
+    if (d.type === 'mqttClient' && typeof powered === 'function' && !powered(d)) continue;
+    /* 订阅同步与自动上报分开：report=0 只关闭周期上报，不影响接收命令与变化即时上报 */
     mqttAutoSubs(d);
     if (!(Number(m.report) > 0)) continue;
     const period = Math.max(200, Number(m.report) || 2000);
     if (S.sim.t - (cs.lastReport || 0) < period) continue;
     cs.lastReport = S.sim.t;
-    /* 节点用内置传感器值；MQTT 客户端用第一路 AI 通道的工程量 */
+    /* MQTT I/O 终端：AI1 / DI1 / AO1 三个通道各自独立主题周期上报 */
+    if (d.type === 'mqttClient') {
+      let v = d.state.ch && d.state.ch[0] ? d.state.ch[0].val : null;
+      if (v != null && isFinite(v)) {
+        const tAi = m.topic || ('device/' + d.name + '/value');
+        if (validTopicName(tAi)) mqttPub(d, tAi, String(v), m.qos || 0, false, true);
+      }
+      const tDi = m.diTopic || 'factory/line1/di1', tAo = m.aoTopic || 'factory/line1/ao1';
+      if (validTopicName(tDi)) mqttPub(d, tDi, String(mqttTermDi(d)), m.qos || 0, false, true);
+      if (validTopicName(tAo)) mqttPub(d, tAo, String(Math.round(mqttTermAoPct(d) * 10) / 10), m.qos || 0, false, true);
+      if (typeof updatePacketsLive === 'function') updatePacketsLive();
+      continue;
+    }
+    /* ESP32 节点：内置传感器值；其它客户端用第一路 AI 通道的工程量 */
     let v = d.state.val;
     if (v == null && d.state.ch && d.state.ch[0]) v = d.state.ch[0].val;
     if (v == null || !isFinite(v)) continue;
@@ -8350,13 +8754,16 @@ function handleMQTTCmd(cmd, a, d) {
   }
   if (cmd === 'will') {
     if (!a[1] || !a[2]) return termPrint('用法：will <遗嘱主题> <载荷>', 'err');
-    const cs = mqttClientState(d); cs.will = { topic: a[1], payload: a.slice(2).join(' '), qos: 0 };
-    /* 当前已连接时把遗嘱同步登记到 Broker 的会话里（真实设备在 CONNECT 时声明遗嘱，重连也按它带上） */
+    const payload = a.slice(2).join(' ');
+    const cs = mqttClientState(d); cs.will = { topic: a[1], payload, qos: 0, retain: false };
+    /* 同步写进配置，CONNECT 报文与配置抽屉都能看到；当前已连接时也同步登记到 Broker 会话 */
+    d.cfg.mqtt = d.cfg.mqtt || {};
+    d.cfg.mqtt.willTopic = a[1]; d.cfg.mqtt.willPayload = payload; d.cfg.mqtt.willQos = 0; d.cfg.mqtt.willRetain = false;
     if (cs.connected) {
       const b = byId(cs.brokerId);
       if (b) { const bs = mqttBrokerState(b); if (bs.clients[d.id]) bs.clients[d.id].will = Object.assign({}, cs.will); }
     }
-    termPrint('遗嘱已设置：' + cs.will.topic + ' = ' + cs.will.payload + '（drop 时由 Broker 代发）', 'ok'); save(); return true;
+    termPrint('遗嘱已设置：' + cs.will.topic + ' = ' + cs.will.payload + '（drop / 断链时由 Broker 代发）', 'ok'); save(); return true;
   }
   if (cmd === 'show' && lo === 'mqtt') {
     if (!def.ports || !def.ports.some(p => p.t === 'eth')) return false;
@@ -8477,7 +8884,8 @@ function topicSeries(consumer) {
       const last = hist[hist.length - 1].v;
       const curVal = c.val != null && Number.isFinite(Number(c.val)) ? Number(c.val) : last;
       let min = 0, max = curVal * 1.5 || 100;
-      const lo = Math.min.apply(null, hist.map(x => x.v)), hi = Math.max.apply(null, hist.map(x => x.v));
+      const lo = hist.reduce((a, x) => x.v < a ? x.v : a, Infinity);
+      const hi = hist.reduce((a, x) => x.v > a ? x.v : a, -Infinity);
       min = Math.floor(lo - Math.max(1, (hi - lo) * .2));
       max = Math.ceil(hi + Math.max(1, (hi - lo) * .2));
       if (max <= min) max = min + 10;
@@ -8546,10 +8954,10 @@ function opcFrame(svc, node, val, extra) {
   const idx = node ? Math.max(0, opcNodes(extra.srv || { state: {} }).indexOf(node)) : 0;
   const vv = val == null ? 0 : Math.round(Number(val) * 100);
   const bytes = [svc & 255, idx & 255, (vv >> 8) & 255, vv & 255];
-  const fs = [f('服务类型', pad2(svc), OPC_SVC[svc] || '未知', '简化服务标识，不做 UA 二进制编码')];
+  const fs = [f('服务类型', hexByte(svc), OPC_SVC[svc] || '未知', '简化服务标识，不做 UA 二进制编码')];
   if (node) {
-    fs.push(f('NodeId', pad2(idx), node.id, 'ns=1;i=<index> 简化节点标识'));
-    fs.push(f('浏览名', pad2(idx), node.name, node.type + ' · ' + (node.unit || '')));
+    fs.push(f('NodeId', hexByte(idx), node.id, 'ns=1;i=<index> 简化节点标识'));
+    fs.push(f('浏览名', hexByte(idx), node.name, node.type + ' · ' + (node.unit || '')));
   }
   if (svc === 0x82 || svc === 0x83) {
     fs.push(f('变量值', hex2(vv), val, 'Double 值，保留两位'));
@@ -8558,12 +8966,12 @@ function opcFrame(svc, node, val, extra) {
   }
   return { bytes, fields: fs, desc: (OPC_SVC[svc] || 'OPC UA') + (node ? ' ' + node.name : '') };
 }
-function hex2(v) { return pad2((v >> 8) & 255) + ' ' + pad2(v & 255); }
+function hex2(v) { return hexByte((v >> 8) & 255) + ' ' + hexByte(v & 255); }
 function logOPC(dir, src, dst, fr, note, status) {
   return logPkt({
     dir, medium: 'opcua', src: src.name, srcId: src.id,
     dst: dst ? dst.name : '—', dstId: dst ? dst.id : '',
-    hex: fr.bytes.map(pad2).join(' '), fields: fr.fields, ok: status !== 'err',
+    hex: fr.bytes.map(hexByte).join(' '), fields: fr.fields, ok: status !== 'err',
     desc: fr.desc, status: status || 'ok', note: note || ''
   });
 }
@@ -8760,12 +9168,12 @@ function loraFrame(type, node, payload, o) {
       tb.split(' ').filter(Boolean).map(x => parseInt(x, 16)));
   const f = (n, b, v, d) => ({ name: n, bytes: b, val: String(v), desc: d || '' });
   const fs = [
-    f('消息类型', pad2(type), LORA_MSG[type], 'Join / Uplink / Downlink'),
+    f('消息类型', hexByte(type), LORA_MSG[type], 'Join / Uplink / Downlink'),
     f('DevAddr', String(cfg.devAddr || '——'), cfg.devAddr || '未入网', '入网后由服务器分配'),
-    f('FCnt', pad2(fcnt), fcnt, '帧计数器，服务器用它去重')
+    f('FCnt', hexByte(fcnt), fcnt, '帧计数器，服务器用它去重')
   ];
   if (type === 3 || type === 4) {
-    fs.push(f('扩频因子 / 带宽', pad2(cfg.sf) + ' / ' + cfg.bw, 'SF' + cfg.sf + ' · ' + cfg.bw + 'kHz',
+    fs.push(f('扩频因子 / 带宽', hexByte(cfg.sf) + ' / ' + cfg.bw, 'SF' + cfg.sf + ' · ' + cfg.bw + 'kHz',
       'SF 越大越远，但空中时间指数增长'));
     fs.push(f('空中时间', '—', (o.air || 0).toFixed(1) + ' ms', o.duty != null ? '占空比 ' + o.duty.toFixed(2) + '%' : ''));
     if (o.rssi != null) fs.push(f('RSSI / SNR', '—', o.rssi + ' dBm / ' + o.snr + ' dB', '网关接收信号质量'));
@@ -8776,7 +9184,7 @@ function loraFrame(type, node, payload, o) {
 function logLoRa(dir, src, dst, fr, note, status) {
   return logPkt({ dir, medium: 'lora', src: src.name, srcId: src.id,
     dst: dst ? dst.name : '—', dstId: dst ? dst.id : '',
-    hex: fr.bytes.map(pad2).join(' '), fields: fr.fields, ok: status !== 'err',
+    hex: fr.bytes.map(hexByte).join(' '), fields: fr.fields, ok: status !== 'err',
     desc: fr.desc, status: status || 'ok', note: note || '' });
 }
 function loraJoin(node) {
@@ -9021,13 +9429,13 @@ function parseMQTTRaw(bs) {
   const payload = bs.slice(i).map(b => b >= 32 && b < 127 ? String.fromCharCode(b) : '.').join('');
   const f = (n, b, v, d) => ({ name: n, bytes: b, val: String(v), desc: d || '' });
   const fs = [
-    f('固定头', pad2(first), MQTT_PKT_NAME[type] || ('类型 ' + type), 'QoS ' + qos + (retain ? ' · Retain' : '')),
-    f('剩余长度', pad2(len), len, ''),
-    f('主题长度', pad2(bs[2]) + ' ' + pad2(bs[3]), tl, 'UTF-8 字节数'),
-    f('主题名', bs.slice(4, 4 + tl).map(pad2).join(' '), topic, '')
+    f('固定头', hexByte(first), MQTT_PKT_NAME[type] || ('类型 ' + type), 'QoS ' + qos + (retain ? ' · Retain' : '')),
+    f('剩余长度', hexByte(len), len, ''),
+    f('主题长度', hexByte(bs[2]) + ' ' + hexByte(bs[3]), tl, 'UTF-8 字节数'),
+    f('主题名', bs.slice(4, 4 + tl).map(hexByte).join(' '), topic, '')
   ];
-  if (pid != null) fs.push(f('报文标识符', pad2(pid >> 8) + ' ' + pad2(pid & 255), pid, 'QoS>0 才有'));
-  fs.push(f('载荷', bs.slice(i).map(pad2).join(' ') || '—', payload, 'ASCII'));
+  if (pid != null) fs.push(f('报文标识符', hexByte(pid >> 8) + ' ' + hexByte(pid & 255), pid, 'QoS>0 才有'));
+  fs.push(f('载荷', bs.slice(i).map(hexByte).join(' ') || '—', payload, 'ASCII'));
   return { type, qos, retain, topic, payload, fields: fs, desc: 'PUBLISH ' + topic + ' QoS' + qos + ' "' + payload + '"' };
 }
 function parseInject(proto, bs) {
@@ -9053,9 +9461,9 @@ function parseInject(proto, bs) {
     if (bs.length < 4) return { ok: false, fields: [], desc: 'OPC UA 帧至少 4 字节' };
     const svc = bs[0], idx = bs[1], val = ((bs[2] << 8) | bs[3]) / 100;
     return { ok: true, fields: [
-      f('服务类型', pad2(svc), OPC_SVC[svc] || ('0x' + pad2(svc)), '简化服务标识'),
-      f('NodeId 索引', pad2(idx), 'ns=1;i=' + (idx + 1), ''),
-      f('变量值', pad2(bs[2]) + ' ' + pad2(bs[3]), val, 'Double ×100 编码')
+      f('服务类型', hexByte(svc), OPC_SVC[svc] || ('0x' + hexByte(svc)), '简化服务标识'),
+      f('NodeId 索引', hexByte(idx), 'ns=1;i=' + (idx + 1), ''),
+      f('变量值', hexByte(bs[2]) + ' ' + hexByte(bs[3]), val, 'Double ×100 编码')
     ], desc: '手工注入 OPC UA ' + (OPC_SVC[svc] || '未知服务'), note: '简化模型：仅观察服务类型与节点值。' };
   }
   if (proto === 'lora') {
@@ -9063,10 +9471,10 @@ function parseInject(proto, bs) {
     const type = bs[0], sf = bs[1], bw = bs[2], fcnt = bs[4];
     const payload = bs.slice(5).map(b => b >= 32 && b < 127 ? String.fromCharCode(b) : '.').join('');
     return { ok: true, fields: [
-      f('消息类型', pad2(type), LORA_MSG[type] || ('0x' + pad2(type)), ''),
-      f('SF / BW', pad2(sf) + ' ' + pad2(bw), 'SF' + sf + ' / ' + bw + 'kHz', ''),
-      f('FCnt', pad2(fcnt), fcnt, '帧计数器'),
-      f('载荷', bs.slice(5).map(pad2).join(' ') || '—', payload, 'ASCII')
+      f('消息类型', hexByte(type), LORA_MSG[type] || ('0x' + hexByte(type)), ''),
+      f('SF / BW', hexByte(sf) + ' ' + hexByte(bw), 'SF' + sf + ' / ' + bw + 'kHz', ''),
+      f('FCnt', hexByte(fcnt), fcnt, '帧计数器'),
+      f('载荷', bs.slice(5).map(hexByte).join(' ') || '—', payload, 'ASCII')
     ], desc: '手工注入 LoRaWAN ' + (LORA_MSG[type] || '未知'), note: '简化模型：仅观察报文结构，不触发入网状态。' };
   }
   return { ok: false, fields: [], desc: '未知协议' };
@@ -9076,7 +9484,7 @@ function injectPacket(proto, hexText, srcName) {
   const r = parseInject(proto, bs);
   const src = S.devices.find(d => d.name === srcName) || S.devices[0] || { id: '', name: '注入器' };
   const pkt = logPkt({ dir: 'INJ', medium: proto, src: '手工注入', srcId: '', dst: src.name, dstId: src.id,
-    hex: bs ? bs.map(pad2).join(' ') : hexText,
+    hex: bs ? bs.map(hexByte).join(' ') : hexText,
     fields: r.fields, ok: r.ok, desc: r.desc, status: r.ok ? 'ok' : 'err', note: r.note || '' });
   if (r.ok && proto === 'mqtt' && r.raw && r.raw.type === 3) {
     const b = S.devices.find(d => DEFS[d.type].role === 'broker');
@@ -9175,18 +9583,18 @@ function coapFrame(code, mid, path, payload, o) {
   const bytes = [first, code, (mid >> 8) & 255, mid & 255].concat(opts, pb);
   const f = (n, b, v, d) => ({ name: n, bytes: b, val: String(v), desc: d || '' });
   const fs = [
-    f('版本 / 类型 / TKL', pad2(first), 'Ver1 · ' + (COAP_TYPE[(first >> 4) & 3] || '?') + ' · TKL' + (first & 15), '首字节：2b 版本 + 2b 类型 + 4b Token 长度'),
-    f('Code', pad2(code), COAP_CODE[code] || ('0x' + pad2(code)), '3b 类别 + 5b 细节，如 1=GET、69=2.05 Content'),
-    f('Message ID', pad2(mid >> 8) + ' ' + pad2(mid & 255), mid, '请求与应答配对')
+    f('版本 / 类型 / TKL', hexByte(first), 'Ver1 · ' + (COAP_TYPE[(first >> 4) & 3] || '?') + ' · TKL' + (first & 15), '首字节：2b 版本 + 2b 类型 + 4b Token 长度'),
+    f('Code', hexByte(code), COAP_CODE[code] || ('0x' + hexByte(code)), '3b 类别 + 5b 细节，如 1=GET、69=2.05 Content'),
+    f('Message ID', hexByte(mid >> 8) + ' ' + hexByte(mid & 255), mid, '请求与应答配对')
   ];
-  if (segs.length) fs.push(f('Uri-Path 选项', opts.map(pad2).join(' '),
+  if (segs.length) fs.push(f('Uri-Path 选项', opts.map(hexByte).join(' '),
     '/' + segs.join('/'), 'delta=11 的 Uri-Path 选项，每段一个'));
-  if (pb.length) fs.push(f('载荷', pb.map(pad2).join(' '), payload, '0xFF 为载荷标志，之后是 UTF-8 内容'));
+  if (pb.length) fs.push(f('载荷', pb.map(hexByte).join(' '), payload, '0xFF 为载荷标志，之后是 UTF-8 内容'));
   return { bytes, fields: fs, desc: (COAP_CODE[code] || 'CoAP') + ' ' + path + (payload != null && payload !== '' ? ' = ' + payload : '') };
 }
 function logCoAP(dir, src, dst, fr, note, status) {
   return logPkt({ dir, medium: 'coap', src: src.name, srcId: src.id, dst: dst ? dst.name : '—', dstId: dst ? dst.id : '',
-    hex: fr.bytes.map(pad2).join(' '), fields: fr.fields, ok: status !== 'err',
+    hex: fr.bytes.map(hexByte).join(' '), fields: fr.fields, ok: status !== 'err',
     desc: fr.desc, status: status || 'ok', note: note || '' });
 }
 function coapGet(c, path, observe) {
@@ -9320,16 +9728,16 @@ function bacFrame(pdu, obj, prop, value, o) {
   if (value != null) bytes.push(...asciiHex(String(value)).split(' ').map(x => parseInt(x, 16)));
   const f = (n, b, v, ds) => ({ name: n, bytes: b, val: String(v), desc: ds || '' });
   const fs = [
-    f('APDU 类型', pad2(pdu), BAC_PDU[pdu] || ('0x' + pad2(pdu)), 'BACnet 应用层协议数据单元'),
-    f('Object ID', oid.map(pad2).join(' '), obj ? obj.id : '—', '类型 + 实例号，如 AI:1'),
-    f('Property ID', pad2(pid >> 8) + ' ' + pad2(pid & 255), prop, '85=Present_Value，77=Object_Name')
+    f('APDU 类型', hexByte(pdu), BAC_PDU[pdu] || ('0x' + hexByte(pdu)), 'BACnet 应用层协议数据单元'),
+    f('Object ID', oid.map(hexByte).join(' '), obj ? obj.id : '—', '类型 + 实例号，如 AI:1'),
+    f('Property ID', hexByte(pid >> 8) + ' ' + hexByte(pid & 255), prop, '85=Present_Value，77=Object_Name')
   ];
-  if (value != null) fs.push(f('属性值', bytes.slice(7).map(pad2).join(' '), value, 'Present_Value 当前值'));
+  if (value != null) fs.push(f('属性值', bytes.slice(7).map(hexByte).join(' '), value, 'Present_Value 当前值'));
   return { bytes, fields: fs, desc: (BAC_PDU[pdu] || 'BACnet') + (obj ? ' ' + obj.id + '.' + prop : '') + (value != null ? ' = ' + value : '') };
 }
 function logBac(dir, src, dst, fr, note, status) {
   return logPkt({ dir, medium: 'bacnet', src: src.name, srcId: src.id, dst: dst ? dst.name : '—', dstId: dst ? dst.id : '',
-    hex: fr.bytes.map(pad2).join(' '), fields: fr.fields, ok: status !== 'err',
+    hex: fr.bytes.map(hexByte).join(' '), fields: fr.fields, ok: status !== 'err',
     desc: fr.desc, status: status || 'ok', note: note || '' });
 }
 function bacBrowse(c) {
@@ -9404,10 +9812,10 @@ function nbFrame(type, node, payload, o) {
     tb.split(' ').filter(Boolean).map(x => parseInt(x, 16)));
   const f = (n, b, v, d) => ({ name: n, bytes: b, val: String(v), desc: d || '' });
   const fs = [
-    f('消息类型', pad2(type), NB_MSG[type], 'Attach / 上行 / 下行 / 功耗状态'),
-    f('频段', pad2(c.band), 'Band ' + c.band, '国内常用 B8 / B5 / B3'),
-    f('RSRP', pad2(bytes[2]), c.rsrp + ' dBm', '参考信号接收功率，<-110 为弱覆盖'),
-    f('SINR', pad2(bytes[3]), c.sinr + ' dB', '信干噪比，影响速率与重传')
+    f('消息类型', hexByte(type), NB_MSG[type], 'Attach / 上行 / 下行 / 功耗状态'),
+    f('频段', hexByte(c.band), 'Band ' + c.band, '国内常用 B8 / B5 / B3'),
+    f('RSRP', hexByte(bytes[2]), c.rsrp + ' dBm', '参考信号接收功率，<-110 为弱覆盖'),
+    f('SINR', hexByte(bytes[3]), c.sinr + ' dB', '信干噪比，影响速率与重传')
   ];
   if (o.rate != null) fs.push(f('链路速率', '—', o.rate + ' kbps', 'NB-IoT 上行典型 20~60 kbps'));
   if (o.latency != null) fs.push(f('时延', '—', o.latency + ' s', '含随机接入与重传'));
@@ -9417,7 +9825,7 @@ function nbFrame(type, node, payload, o) {
 }
 function logNB(dir, src, dst, fr, note, status) {
   return logPkt({ dir, medium: 'nbiot', src: src.name, srcId: src.id, dst: dst ? dst.name : '—', dstId: dst ? dst.id : '',
-    hex: fr.bytes.map(pad2).join(' '), fields: fr.fields, ok: status !== 'err',
+    hex: fr.bytes.map(hexByte).join(' '), fields: fr.fields, ok: status !== 'err',
     desc: fr.desc, status: status || 'ok', note: note || '' });
 }
 function nbAttach(node) {
@@ -10184,7 +10592,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.6.3'];
+  const lines = ['@project NE_IOTSIM v1.6.4'];
   for (const d of S.devices) {
     /* OPC / CoAP / BACnet 的节点表在运行态编辑：写工程前同步回 cfg，刷新/导入不丢 */
     if (typeof syncTablesToCfg === 'function') syncTablesToCfg(d);
@@ -10196,7 +10604,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.6.3', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.6.4', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* 规则命中统计是运行态 */
@@ -10246,9 +10654,19 @@ function parseProject(text) {
   if (typeof rebuildIdIndex === 'function') rebuildIdIndex();
   return { dev: S.devices.length, wire: S.wires.length };
 }
+let saveWarnAt = 0;
 function save() {
-  try { localStorage.setItem(STORE_KEY, projectText()); } catch (e) {}
-  S.dirty = true;
+  try {
+    localStorage.setItem(STORE_KEY, projectText());
+  } catch (e) {
+    /* 本地存储写满 / 被禁用时不能让用户以为已自动保存：节流提示导出备份 */
+    const now = Date.now();
+    if (now - saveWarnAt > 8000) {
+      saveWarnAt = now;
+      if (typeof toast === 'function') toast('自动保存失败：本地存储空间不足，请用「导出工程」备份');
+      if (typeof console !== 'undefined') console.warn('[save] localStorage 写入失败', e);
+    }
+  }
 }
 function load() {
   try {
@@ -10318,11 +10736,11 @@ function showHelp() {
     '① <b>Broker</b>：可设<b>用户名/密码</b>（CONNECT 时校验，不对返回 CONNACK 0x04）；' +
     '「订阅表 / 主题最近值（实时）」直接看谁订阅了什么、每个主题收到过什么；' +
     '「主题变量表」把 Topic 当变量（变量名 + Topic + 单位/比例），供画面绑定。<br>' +
-    '② <b>MQTT 采集节点（ESP32） / MQTT 终端（模拟量）</b>：配置抽屉里填<b>本机 IP</b>、<b>Broker IP</b> 与 <b>Broker 端口</b>（默认 1883，两者都要对上）、<b>客户端 ID</b>（留空用设备名；重名会把旧连接踢下线）；留空 IP 自动找同网段。' +
+    '② <b>MQTT 采集节点（ESP32） / MQTT I/O 终端</b>：配置抽屉里填<b>本机 IP</b>、<b>Broker IP</b> 与 <b>Broker 端口</b>（默认 1883，两者都要对上）、<b>客户端 ID</b>（留空用设备名；重名会把旧连接踢下线）；留空 IP 自动找同网段。' +
     '「<b>MQTT 操作</b>」组点按钮即可完成<b>连接 / 正常断开 / 异常掉线 / 发布 PUBLISH / 订阅</b>，不需要背命令；下方「收到的主题」实时显示最近载荷，已订阅主题以标签列出可点 × 取消。<br>' +
     '③ <b>订阅怎么用</b>：连接 Broker → 在「MQTT 订阅」表加主题（连接后自动订阅，支持 + 单层 / # 多层，改表即刻同步）或在「MQTT 操作」的订阅框手动订阅 → 让其它设备往该主题发布（节点/客户端/画面按钮/规则引擎都可以）→「收到的主题」出现数值；' +
     '订阅行选了<b>联动输出</b>（LED 指示灯 / 继电器 DO1）时收到 <code>1</code> / <code>on</code> 闭合、<code>0</code> / <code>off</code> 断开，DO1–COM 接指示灯可直接看到灯亮。<br>' +
-    '④ <b>MQTT 终端（模拟量）</b>：接 4–20mA / 0–10V 变送器（AI1+/AI1-），把通道值按周期发布到 Broker —— 即"模拟量转 MQTT"网关。<br>' +
+    '④ <b>MQTT I/O 终端</b>：四类通道齐全 —— <b>AI1</b> 接 4–20mA / 0–10V 变送器（AI1+/AI1-）按周期发布；<b>DI1</b> 用卡片/抽屉按钮模拟开关量输入（0/1，变化立即发布并周期重发）；<b>DO1 + LED</b> 订阅联动开关量输出；<b>AO1</b> 模拟量输出（值显示，0–100% → 4–20mA / 0–10V），订阅表选「模拟量输出 AO1」后按数值设定并回发反馈。AI1 / DI1 / AO1 各有独立发布主题、也都作为看板/可视化终端数据源。终端需 24V 供电才能连接与输出。<br>' +
     '⑤ <b>可视化终端</b>：把 Broker 加进设备连接，选「主题变量表」里的变量当数据源（订阅）；' +
     '按钮组件「写入到 → MQTT 主题」，填发布主题后点按钮即发布。<br>' +
     '报文监视器里 MQTT 帧带 IP:端口（客户端临时源端口 ↔ Broker 1883）；QoS1/2 的确认（PUBACK / PUBREC / PUBREL / PUBCOMP）在发布端↔Broker 与 Broker↔订阅端两侧都有；' +
@@ -10399,7 +10817,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.3 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.4 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；25 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -10558,7 +10976,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.6.3</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.6.4</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +

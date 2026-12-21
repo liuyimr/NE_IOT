@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://liuyimr.github.io/NE_IOT/"><img src="https://img.shields.io/badge/在线演示-GitHub%20Pages-2f81f7?style=flat-square" alt="Live Demo"></a>
-  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.3-green?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.4-green?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/单文件-离线可用-orange?style=flat-square" alt="Single File">
   <img src="https://img.shields.io/badge/协议-10%20种-blueviolet?style=flat-square" alt="Protocols">
   <img src="https://img.shields.io/badge/实验-25%20个-blue?style=flat-square" alt="Labs">
@@ -89,7 +89,7 @@
 | 协议 | 仿真内容 |
 |---|---|
 | **Modbus RTU / TCP** | 完整帧结构、CRC16、MBAP 头、多从站轮询、01/03/05/06 功能码 |
-| **MQTT 3.1.1** | CONNECT/CONNACK、PUBLISH、SUBSCRIBE、QoS 0/1/2 握手机制（发布端与订阅端两侧 ACK）、Retain、LWT、通配符、Clean Session、ClientId 冲突踢旧连接；本机 IP / Broker IP:端口 / 账号 / 主题变量表；节点 / 终端**订阅联动输出**（LED 指示灯 / DO1 继电器）；配置抽屉**按钮直接连接 / 断开 / 发布 / 订阅** |
+| **MQTT 3.1.1** | CONNECT（Clean Session / Will / 用户名密码标志位与载荷）、CONNACK、PUBLISH（变长剩余长度）、SUBSCRIBE、QoS 0/1/2 握手（发布端与订阅端两侧 ACK）、Retain（空载荷清除）、LWT、通配符、Clean Session、ClientId 冲突踢旧连接、断链检测；本机 IP / Broker IP:端口 / 账号 / 主题变量表；**MQTT I/O 终端**（1×AI + 1×DI + 1×DO + 1×AO，三路独立主题发布/订阅联动）；配置抽屉**按钮直接连接 / 断开 / 发布 / 订阅** |
 | **OPC UA**（简化） | 地址空间变量节点、Browse / Read / Subscribe / Write；客户端抽屉按钮操作；服务器节点表可增删改（类型下拉 / 小数位 / 寄存器绑定）并随工程保存 |
 | **LoRaWAN**（简化） | 入网、Class A 上行、SF/BW、FCnt、RSSI/SNR、占空比 |
 | **NB-IoT**（简化） | RSRP/SINR、速率/时延、PSM 深睡与唤醒 |
@@ -103,7 +103,7 @@
 
 ## 设备与实验
 
-**39 种设备类型**：传感器/变送器、继电器、AO 模块、开关量采集/输出模块、手动开关、指示灯、**串口服务器（RS485↔以太网）**、Modbus 主站/PLC、边缘网关、交换机、MQTT Broker、规则引擎、OPC UA 服务器/客户端、LoRa 节点/网关/服务器、NB-IoT 节点/基站、CoAP 服务器/节点、BACnet 设备/客户端、Web 看板、可视化终端……
+**39 种设备类型**：传感器/变送器、继电器、AO 模块、开关量采集/输出模块、手动开关、指示灯、**串口服务器（RS485↔以太网）**、Modbus 主站/PLC、边缘网关、交换机（8 口）、MQTT Broker、规则引擎、OPC UA 服务器/客户端、LoRa 节点/网关/服务器、NB-IoT 节点/基站、CoAP 服务器/节点、BACnet 设备/客户端、Web 看板、可视化终端……
 设备库按**链路角色**分 7 类：传感器与仪表、I/O 与执行、采集与主控、网络与网关、协议终端、平台与服务、应用与展示。
 
 **25 个实验**，分组覆盖：标准信号接入、Modbus 串口、工业以太网、执行输出、MQTT 平台、排错实训、OPC UA、LPWAN 与网关、报文注入、Web 与楼宇协议。
