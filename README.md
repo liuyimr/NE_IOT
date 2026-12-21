@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://liuyimr.github.io/NE_IOT/"><img src="https://img.shields.io/badge/在线演示-GitHub%20Pages-2f81f7?style=flat-square" alt="Live Demo"></a>
-  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.4-green?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.5-green?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/单文件-离线可用-orange?style=flat-square" alt="Single File">
   <img src="https://img.shields.io/badge/协议-10%20种-blueviolet?style=flat-square" alt="Protocols">
   <img src="https://img.shields.io/badge/实验-25%20个-blue?style=flat-square" alt="Labs">
@@ -42,7 +42,7 @@
 | **25 个实训实验** | 从接线到排错，含预置故障：断线、波特率不匹配、Topic 写错、占空比超限 |
 | **故障注入与手工报文注入** | `crc bad on` / `fault break` / `drop`，或直接构造十六进制帧看解析变化 |
 | **可视化页面编辑器** | 数值卡 / 仪表 / 曲线 / 状态灯，绑定任意数据系列，一键导出独立 HTML 看板 |
-| **非模态配置抽屉** | 双击设备或点 ⚙ 打开，桌面右侧 / 手机半屏；改参数时画布与报文仍可见 |
+| **非模态配置抽屉** | 双击设备或点 ⚙ 打开，桌面右侧 / 手机半屏；**分组可折叠**（点组标题收起/展开）、字段**两列排布**、长说明收进组底「说明」；MQTT 终端按「连接与状态 / 高级 / 发布 / 订阅与接收 / I/O 与输出」分组，常用操作首屏可见 |
 | **连线三点交互** | 悬停看两端设备端口，单击选中，拖动改接，右键 / × / Del 删除 |
 | **手机 / 平板可用** | 横向设备库、手势缩放、响应式工作台，课堂上用手机也能演示 |
 | **类 VRP 命令行** | 简洁命令，`help` 随时查，Tab 自动补全 |
@@ -78,7 +78,7 @@
    ```
 4. 切到 **报文监视器** 看 `01 03 00 00 00 02 C4 0B` 的逐字节解析；切到 **数据看板** 看温度曲线。
 
-想试 MQTT？加载「Broker 连接与 Topic 规划」，双击节点在配置抽屉点「连接 Broker」，填主题/载荷点「发布 PUBLISH」；也可以继续用控制台 `connect`、`pub factory/line1/temp 26.5 -q 1 -r`。
+想试 MQTT？加载「Broker 连接与 Topic 规划」，双击节点在配置抽屉点「连接 Broker」，再用「发布」组一键发 AI1 / DI1 / AO1 当前值（每行直接改主题、勾周期）；放两台 MQTT I/O 终端，一台点发布、另一台订阅同一主题，卡片「订阅值」直接显示（不需要大屏）。也可以继续用控制台 `connect`、`pub factory/line1/temp 26.5 -q 1 -r`。
 
 完整教程见 **[使用说明.md](使用说明.md)**。
 
@@ -89,7 +89,7 @@
 | 协议 | 仿真内容 |
 |---|---|
 | **Modbus RTU / TCP** | 完整帧结构、CRC16、MBAP 头、多从站轮询、01/03/05/06 功能码 |
-| **MQTT 3.1.1** | CONNECT（Clean Session / Will / 用户名密码标志位与载荷）、CONNACK、PUBLISH（变长剩余长度）、SUBSCRIBE、QoS 0/1/2 握手（发布端与订阅端两侧 ACK）、Retain（空载荷清除）、LWT、通配符、Clean Session、ClientId 冲突踢旧连接、断链检测；本机 IP / Broker IP:端口 / 账号 / 主题变量表；**MQTT I/O 终端**（1×AI + 1×DI + 1×DO + 1×AO，三路独立主题发布/订阅联动）；配置抽屉**按钮直接连接 / 断开 / 发布 / 订阅** |
+| **MQTT 3.1.1** | CONNECT（Clean Session / Will / 用户名密码标志位与载荷）、CONNACK、PUBLISH（变长剩余长度）、SUBSCRIBE、QoS 0/1/2 握手（发布端与订阅端两侧 ACK）、Retain（空载荷清除）、LWT、通配符、Clean Session、ClientId 冲突踢旧连接、断链检测；本机 IP / Broker IP:端口 / 账号 / 主题变量表；**MQTT I/O 终端**（1×AI + 1×DI + 1×DO + 1×AO，三路独立主题）；配置抽屉**分组折叠 + 两列字段**；「发布」组**按通道发布（AI1/DI1/AO1 当前值一键发，主题与周期同框）**；「订阅与接收」组订阅表 + 网内发布主题快捷订阅 + 手动订阅；**订阅值卡片直接显示**；按钮连接 / 断开 / 自定义发布；多台终端默认主题自动分线（line1 / line2…）不串数据 |
 | **OPC UA**（简化） | 地址空间变量节点、Browse / Read / Subscribe / Write；客户端抽屉按钮操作；服务器节点表可增删改（类型下拉 / 小数位 / 寄存器绑定）并随工程保存 |
 | **LoRaWAN**（简化） | 入网、Class A 上行、SF/BW、FCnt、RSSI/SNR、占空比 |
 | **NB-IoT**（简化） | RSRP/SINR、速率/时延、PSM 深睡与唤醒 |

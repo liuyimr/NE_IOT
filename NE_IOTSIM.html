@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.6.4 (交换机 8 口 + MQTT I/O 终端四通道 + MQTT 报文真实化 + 审查修复)
+  版本：v1.6.5 (配置抽屉方案 B + MQTT 按通道发布与订阅值显示)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -2023,6 +2023,148 @@ html[data-theme="light"] .cfg-mq-row select{background:#f6f8fa}
 .card .rd .ao-v.off{color:var(--tx3)}
 .card .rd .sw-tg[data-mqdi]{font-size:9px;padding:1px 5px}
 
+/* ---- MQTT 订阅值第二读数行（I/O 终端 / ESP32 节点卡片） ---- */
+.card .rd.rxrd{
+  padding-top:0;padding-bottom:4px;min-height:17px;
+  color:var(--tx3);font-size:10px;align-items:baseline;
+}
+.card .rd .rx-t{font-size:9px;color:var(--tx3);flex:0 0 auto}
+.card .rd .rx-v{
+  color:var(--cy);font-weight:600;font-size:12px;flex:0 1 auto;max-width:76px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.card .rd .rx-v.empty{color:var(--tx3);font-weight:400}
+.card .rd .rx-src{flex:1 1 auto;min-width:0;font-size:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---- 配置抽屉：按通道发布面板 ---- */
+.cfg-mq-hint{font-size:10.5px;color:var(--tx3);line-height:1.45;margin:0 0 2px}
+.cfg-pubch{display:flex;flex-direction:column;gap:5px;margin-bottom:6px}
+.cfg-pubch-row{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px;
+  padding:5px 6px;border-radius:6px;background:var(--bg3);border:1px solid rgba(48,54,61,.55);
+}
+.cfg-pubch-main{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 160px}
+.cfg-pubch-k{
+  flex:0 0 auto;font:9.5px var(--mono);color:var(--cy);background:rgba(47,129,247,.12);
+  border:1px solid rgba(47,129,247,.35);border-radius:4px;padding:1px 4px;
+}
+.cfg-pubch-v{font-size:11px;color:var(--tx);font-weight:600;white-space:nowrap;flex:0 0 auto}
+.cfg-pubch-v.bad{color:var(--tx3);font-weight:400}
+.cfg-pubch-t{
+  font:9.5px var(--mono);color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  flex:1 1 auto;min-width:0;
+}
+.cfg-pubch-act{display:flex;align-items:center;gap:5px;flex:0 0 auto}
+.cfg-pubch-act .btn{padding:2px 8px;font-size:10.5px}
+
+/* ---- 配置抽屉：网内发布主题快捷订阅 ---- */
+.cfg-peers{display:flex;flex-direction:column;gap:4px;margin-top:8px;padding-top:7px;border-top:1px dashed var(--line)}
+.cfg-peers-t{font-size:10px;color:var(--tx3);line-height:1.4}
+.cfg-peer{
+  display:flex;flex-wrap:wrap;align-items:center;gap:5px;text-align:left;width:100%;
+  background:var(--bg3);border:1px solid var(--line);border-radius:5px;color:var(--tx2);
+  font-size:10px;padding:4px 6px;cursor:pointer;
+}
+.cfg-peer:hover{border-color:var(--cy);color:var(--tx)}
+.cfg-peer i{font-style:normal;font:9.5px var(--mono);color:var(--cy);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-theme="light"] .cfg-pubch-row,
+html[data-theme="light"] .cfg-peer{background:#f6f8fa}
+
+/* ---- 配置抽屉：折叠组 / 双列字段 / 紧凑分组（v1.6.5） ---- */
+.cfg-wrap{gap:10px;padding:10px 12px 16px}
+.cfg-group{padding:9px 11px 10px}
+.cfg-group.folded{padding-bottom:9px}
+.cfg-group.compact{padding:8px 11px}
+.cfg-gh{
+  display:flex;align-items:center;gap:5px;cursor:pointer;user-select:none;
+  padding-bottom:7px;margin-bottom:9px;border-bottom:1px solid var(--line);min-height:18px;
+}
+.cfg-gh:hover h4{color:#a5d0ff}
+.cfg-gh .cg-aw{font-size:9px;color:var(--tx3);flex:0 0 10px;text-align:center}
+.cfg-gh h4{
+  margin:0;padding:0;border:0;flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:4px;
+  font-size:11px;font-weight:600;letter-spacing:.5px;color:#79b8ff;line-height:1.35;
+}
+.cfg-gh h4 .cfg-q{margin-left:2px;flex:0 0 auto}
+.cfg-gh .cg-sum{
+  display:none;flex:0 1 auto;max-width:52%;font-size:9.5px;color:var(--tx3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.cfg-group.folded .cfg-gh{padding-bottom:0;margin-bottom:0;border-bottom:0}
+.cfg-group.folded .cg-sum{display:inline-block}
+.cfg-group.folded{background:var(--bg2)}
+.cfg-gb{min-width:0}
+/* 说明折叠（组级长帮助默认收起） */
+.cfg-ghelp{margin-top:8px;padding-top:7px;border-top:1px dashed var(--line)}
+.cfg-ghelp>summary{
+  cursor:pointer;font-size:10px;color:var(--tx3);list-style:none;
+  display:inline-flex;align-items:center;gap:4px;
+}
+.cfg-ghelp>summary::-webkit-details-marker{display:none}
+.cfg-ghelp>summary::before{content:'?';width:14px;height:14px;border:1px solid var(--line);border-radius:50%;
+  display:inline-flex;align-items:center;justify-content:center;font-size:9px;color:var(--tx3)}
+.cfg-ghelp[open]>summary{color:var(--cy)}
+.cfg-ghelp[open]>summary::before{color:var(--cy);border-color:var(--cy)}
+.cfg-ghelp p.cfg-help{margin:5px 0 0;padding:0;border:0}
+/* 子折叠区（自定义报文 / 网内发布主题 / 收到的主题） */
+.cfg-details{margin-top:7px}
+.cfg-details>summary{
+  cursor:pointer;font-size:10.5px;color:var(--tx3);list-style:none;
+  display:inline-flex;align-items:center;gap:4px;
+}
+.cfg-details>summary::-webkit-details-marker{display:none}
+.cfg-details>summary::before{content:'▸';font-size:9px;color:var(--tx3)}
+.cfg-details[open]>summary::before{content:'▾'}
+.cfg-details[open]>summary{color:var(--cy)}
+.cfg-details-b{margin-top:6px}
+.cfg-peer-details{margin-top:8px}
+.cfg-peer-details .cfg-peers{margin-top:6px;padding-top:0;border-top:0}
+/* 普通字段两列（抽屉 420px：内容宽约 366px → 2 列） */
+.cfg-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 12px}
+.cfg-f.wide{grid-column:1 / -1}
+/* 按通道发布：当前值 + 按钮一行、主题输入独占一行 */
+.cfg-pubch-hint{font-size:10px;color:var(--tx3);line-height:1.5;margin:0 0 5px}
+.cfg-pubch-row{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 6px;
+  padding:5px 7px;border-radius:6px;background:var(--bg3);border:1px solid rgba(48,54,61,.55);
+}
+.cfg-pubch-main{display:flex;align-items:center;gap:6px;min-width:0;grid-column:1;grid-row:1}
+.cfg-pubch-v{font-size:11px;color:var(--tx);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
+.cfg-pubch-act{display:flex;align-items:center;gap:5px;flex:0 0 auto;grid-column:2;grid-row:1}
+input.cfg-pubch-t{
+  grid-column:1 / -1;grid-row:2;width:100%;min-width:0;box-sizing:border-box;
+  background:var(--bg2);border:1px solid var(--line);border-radius:5px;
+  color:var(--tx2);font:10px var(--mono);padding:3px 6px;outline:none;
+}
+input.cfg-pubch-t:focus{border-color:var(--cy);color:var(--tx)}
+.cfg-submanual{margin-top:8px}
+.cfg-submanual .lbl{flex:0 0 44px}
+.cfg-mq-subs{margin-top:6px}
+/* I/O 与输出组：DI1 / AO1 / 输出通道紧凑行 */
+.cfg-io-list{display:flex;flex-direction:column;gap:5px}
+.cfg-io-row{
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11px;color:var(--tx2);
+  padding:5px 7px;border-radius:6px;background:var(--bg3);
+}
+.cfg-io-k{
+  flex:0 0 auto;font:9.5px var(--mono);color:var(--cy);background:rgba(47,129,247,.12);
+  border:1px solid rgba(47,129,247,.35);border-radius:4px;padding:1px 4px;
+}
+.cfg-io-row input[type="number"]{
+  width:64px;background:var(--bg2);border:1px solid var(--line);border-radius:5px;
+  color:var(--tx);font-size:11px;padding:3px 5px;outline:none;
+}
+.cfg-io-row select{
+  background:var(--bg2);border:1px solid var(--line);border-radius:5px;color:var(--tx);
+  font-size:10.5px;padding:3px 4px;outline:none;
+}
+.cfg-io-row input:focus,.cfg-io-row select:focus{border-color:var(--cy)}
+.cfg-io-sub{font-size:10px;color:var(--tx3);margin-top:4px}
+.cfg-io-warn{font-size:10px;color:#e3b341;margin:5px 0 0;line-height:1.45}
+html[data-theme="light"] .cfg-io-row{background:#f6f8fa}
+html[data-theme="light"] input.cfg-pubch-t{background:#fff}
+.cfg-group.folded .cfg-gb{display:none}
+
 </style>
 </head>
 <body>
@@ -2676,6 +2818,25 @@ function addDevice(type, x, y, opt) {
   if (opt && opt.id) d.id = opt.id;
   /* 同网段自动分配不重复的默认 IP（没手动指定时），避免多台节点/客户端同址 */
   if (d.cfg && d.cfg.ip && !(opt && opt.cfg && opt.cfg.ip)) d.cfg.ip = nextFreeIp(d.cfg.ip);
+  /* MQTT 默认发布主题按“产线”去重：多台终端 / 节点各用各的默认主题（factory/line2/ai…），
+     否则两台终端都发到 factory/line1/*，订阅时根本分不清收到的是哪一台的数据 */
+  if (d.cfg && d.cfg.mqtt && !(opt && opt.cfg && opt.cfg.mqtt)) {
+    const taken = new Set();
+    for (const x of S.devices) {
+      const mx = x.cfg && x.cfg.mqtt; if (!mx) continue;
+      [mx.topic, mx.diTopic, mx.aoTopic].forEach(t => { if (t) taken.add(String(t)); });
+    }
+    if (type === 'mqttClient') {
+      const pick = n => ({ topic: 'factory/line' + n + '/ai', diTopic: 'factory/line' + n + '/di1', aoTopic: 'factory/line' + n + '/ao1' });
+      let line = 1;
+      while (line < 99 && [pick(line).topic, pick(line).diTopic, pick(line).aoTopic].some(t => taken.has(t))) line++;
+      Object.assign(d.cfg.mqtt, pick(line));
+    } else if (type === 'node') {
+      let line = 1;
+      while (line < 99 && taken.has('factory/line' + line + '/temp')) line++;
+      d.cfg.mqtt.topic = 'factory/line' + line + '/temp';
+    }
+  }
   S.devices.push(d);
   return d;
 }
@@ -3655,6 +3816,18 @@ function seriesList(consumer) {
         status: true, srcDev: d, reachable: canReach(consumer, d)
       });
     }
+    /* MQTT 客户端（I/O 终端 / ESP32 节点）的订阅值：最近一条订阅消息，可直接显示或画曲线 */
+    if ((d.type === 'mqttClient' || d.type === 'node') && d.state) {
+      const rx = d.state.rx;
+      const rxNum = rx ? (rx.val != null && isFinite(rx.val) ? Number(rx.val)
+        : (String(rx.payload == null ? '' : rx.payload).trim() !== '' && isFinite(Number(rx.payload)) ? Number(rx.payload) : null)) : null;
+      out.push({
+        id: d.id + ':rx', devId: d.id, name: d.name + ' · 订阅值',
+        unit: '', min: 0, max: 100, digits: 1, val: rxNum, hist: d.state.rxHist || [],
+        mode: 'MQTT 订阅' + (rx ? ' · ' + rx.topic : '（等待消息）'),
+        status: !!rx, srcDev: d, reachable: canReach(consumer, d) && !!rx
+      });
+    }
     /* Broker 主题变量：把某个 Topic 的当前值当变量，供画面绑定 */
     if (DEFS[d.type].role === 'broker' && (d.cfg.vars || []).length) {
       const bt = (d.state && d.state.mqb && d.state.mqb.topics) || {};
@@ -4305,6 +4478,16 @@ function removeDevice(id) {
   updateAnalogChannels(false); renderAll(); save();
   if (typeof cfgDrawerOpen === 'function' && cfgDrawerOpen() && typeof renderConfig === 'function') renderConfig();
 }
+/* MQTT I/O 终端的第二读数行：最近一条订阅消息（订阅什么主题就显示什么值，联动与否都显示） */
+function rxLineHTML(d) {
+  const rx = d.state && d.state.rx;
+  if (!rx) return '<span class="rx-t">订阅值</span><b class="rx-v empty">—</b><span class="u rx-src">等待订阅消息</span>';
+  const shown = rx.payload == null ? '' : String(rx.payload);
+  const val = shown === '' ? '（空）' : shown;
+  const tip = rx.topic + ' = ' + shown + '（QoS' + (rx.qos || 0) + '）';
+  return '<span class="rx-t">订阅值</span><b class="rx-v" title="' + esc(tip) + '">' + esc(val) + '</b>' +
+    '<span class="u rx-src" title="' + esc(rx.topic) + '">' + esc(rx.topic) + '</span>';
+}
 function renderCard(d) {
   const def = DEFS[d.type];
   const val = devValue(d);
@@ -4342,6 +4525,7 @@ function renderCard(d) {
       '<button class="gear" title="设备参数（配置抽屉）">⚙</button>' +
       '<button class="x" title="删除设备">×</button></div>' +
     '<div class="rd"><i class="live' + (S.sim.running ? '' : ' stop') + '"></i>' + val.html + '</div>' +
+    ((d.type === 'mqttClient' || d.type === 'node') ? '<div class="rd rxrd">' + rxLineHTML(d) + '</div>' : '') +
     '<div class="ports">' + portHtml + '</div>';
   cardsEl.appendChild(el);
   return el;
@@ -4362,6 +4546,8 @@ function refreshCardsSoft() {
     if (!card) continue;
     const rd = card.querySelector('.rd');
     if (rd) rd.innerHTML = '<i class="live' + (S.sim.running ? '' : ' stop') + '"></i>' + devValue(d).html;
+    const rxd = card.querySelector('.rxrd');
+    if (rxd) rxd.innerHTML = rxLineHTML(d);
   }
 }
 
@@ -5914,31 +6100,117 @@ function mqttSubsHTML(d) {
   return '<div class="cfg-subs">' + ss.map(s => '<span class="cfg-sub-chip">' + esc(s.topic) + ' <em>QoS' + (s.qos || 0) + '</em>' +
     '<button class="cfg-sub-x" data-unsub="' + esc(s.topic) + '" title="取消订阅">×</button></span>').join('') + '</div>';
 }
-function mqttOpsHTML(d) {
+/* 发布通道面板：想发哪一路，就点哪一路；每行直接改主题、勾周期 */
+function mqttPubChHTML(d) {
+  const rows = ['ai', 'di', 'ao'].map(ch => {
+    const sp = typeof mqttChannelSpec === 'function' ? mqttChannelSpec(d, ch) : null;
+    if (!sp) return '';
+    const on = d.cfg.mqtt[sp.key] !== false;
+    const id = ch === 'ai' ? 'cfg_topic' : ch === 'di' ? 'cfg_diTopic' : 'cfg_aoTopic';
+    return '<div class="cfg-pubch-row" data-ch="' + ch + '">' +
+      '<div class="cfg-pubch-main">' +
+        '<span class="cfg-pubch-k">' + esc(sp.short) + '</span>' +
+        '<b class="cfg-pubch-v' + (sp.valid ? '' : ' bad') + '" id="cfgPub' + ({ ai: 'Ai', di: 'Di', ao: 'Ao' }[ch]) + 'Now">' + esc(sp.now) + '</b>' +
+      '</div>' +
+      '<div class="cfg-pubch-act">' +
+        '<label class="cfg-inline" title="勾选：按上报周期自动发布这一路"><input type="checkbox" data-pubch-on="' + ch + '"' + (on ? ' checked' : '') + ' />周期</label>' +
+        '<button class="btn sm" data-pubch="' + ch + '"' + (sp.valid ? '' : ' disabled') + '>发布 ' + esc(sp.short) + '</button>' +
+      '</div>' +
+      '<input class="cfg-pubch-t" id="' + id + '" data-pubch-topic="' + ch + '" value="' + esc(sp.topic) +
+        '" placeholder="发布主题，如 factory/line1/' + (ch === 'ai' ? 'ai' : ch === 'di' ? 'di1' : 'ao1') + '" title="' + esc(sp.short + ' 的发布主题') + '" />' +
+    '</div>';
+  }).join('');
+  return '<div class="cfg-pubch-hint">想发哪一路就点哪一行的「发布」——直接发该路当前值；主题可直接改。</div>' +
+    '<div class="cfg-pubch">' + rows + '</div>';
+}
+/* 自定义报文折叠区：保留任意主题 + 载荷发布（旧 MQTT 操作里的发布表单） */
+function mqttCustomPubHTML(d) {
   const m = d.cfg.mqtt || {};
-  const cs = d.state.mq || {};
-  const conn = !!cs.connected;
+  const isTerm = d.type === 'mqttClient';
   let dv = d.state.val;
   if (dv == null && d.state.ch && d.state.ch[0]) dv = d.state.ch[0].val;
   const pubDef = dv != null && isFinite(dv) ? Number(dv).toFixed(1).replace(/\.0$/, '') : '26.5';
+  return '<details class="cfg-details"><summary>自定义报文（任意主题 / 载荷）</summary><div class="cfg-details-b">' +
+    '<div class="cfg-mq-row"><span class="lbl">' + (isTerm ? '自定义' : '发布') + '</span>' +
+      '<input id="cfgPubTopic" placeholder="' + (isTerm ? '自定义主题' : '主题，如 factory/line1/temp') + '" value="' + esc(isTerm ? '' : (m.topic || '')) + '" />' +
+      '<input id="cfgPubPayload" class="sm" placeholder="载荷" value="' + esc(isTerm ? '' : pubDef) + '" />' +
+      '<select id="cfgPubQos" title="QoS"><option value="0">QoS 0</option><option value="1">QoS 1</option><option value="2">QoS 2</option></select>' +
+      '<label class="cfg-check cfg-inline"><input type="checkbox" id="cfgPubRetain" /> Retain</label>' +
+      '<button class="btn sm" id="cfgPubBtn">发布 PUBLISH</button></div></div></details>';
+}
+/* 手动订阅行（等价于控制台 sub/unsub） */
+function mqttSubManualHTML(d) {
+  return '<div class="cfg-mq-row cfg-submanual"><span class="lbl">手动订阅</span>' +
+    '<input id="cfgSubTopic" placeholder="主题过滤器，如 factory/# 或 factory/+/temp" />' +
+    '<select id="cfgSubQos" title="订阅 QoS"><option value="0">QoS 0</option><option value="1">QoS 1</option><option value="2">QoS 2</option></select>' +
+    '<button class="btn sm" id="cfgSubBtn">订阅</button></div>';
+}
+/* 连接按钮行：和连接参数放在同一组 */
+function mqttConnOpsHTML(d) {
+  const cs = d.state.mq || {};
+  const conn = !!cs.connected;
   return '<div class="cfg-mq-actions">' +
     '<button class="btn sm" id="cfgMqConnect">' + (conn ? '重新连接' : '连接 Broker') + '</button>' +
     '<button class="btn sm" id="cfgMqDisconnect"' + (conn ? '' : ' disabled') + '>正常断开</button>' +
     '<button class="btn sm" id="cfgMqDrop"' + (conn ? '' : ' disabled') + '>异常掉线</button>' +
-    '<span class="cfg-mq-st" id="cfgMqStatus">' + esc(cfgMqStateText(d)) + '</span></div>' +
-    '<div class="cfg-mq-form">' +
-      '<div class="cfg-mq-row"><span class="lbl">发布</span>' +
-        '<input id="cfgPubTopic" placeholder="主题，如 factory/line1/temp" value="' + esc(m.topic || '') + '" />' +
-        '<input id="cfgPubPayload" class="sm" placeholder="载荷" value="' + esc(pubDef) + '" />' +
-        '<select id="cfgPubQos" title="QoS"><option value="0">QoS 0</option><option value="1">QoS 1</option><option value="2">QoS 2</option></select>' +
-        '<label class="cfg-check cfg-inline"><input type="checkbox" id="cfgPubRetain" /> Retain</label>' +
-        '<button class="btn sm" id="cfgPubBtn">发布 PUBLISH</button></div>' +
-      '<div class="cfg-mq-row"><span class="lbl">订阅</span>' +
-        '<input id="cfgSubTopic" placeholder="主题过滤器，如 factory/# 或 factory/+/temp" />' +
-        '<select id="cfgSubQos" title="订阅 QoS"><option value="0">QoS 0</option><option value="1">QoS 1</option><option value="2">QoS 2</option></select>' +
-        '<button class="btn sm" id="cfgSubBtn">订阅</button></div>' +
-    '</div>' +
-    '<div id="cfgMqSubs" class="cfg-mq-subs">' + mqttSubsHTML(d) + '</div>';
+    '<span class="cfg-mq-st" id="cfgMqStatus">' + esc(cfgMqStateText(d)) + '</span></div>';
+}
+/* MQTT 节点的板载输出（LED / DO1）手动测试 */
+function cfgOutRowsHTML(d) {
+  const def = DEFS[d.type], pw = powered(d), st = outState(d);
+  const rows = (def.outs || []).map(o =>
+    '<label class="cfg-do-row"><span>' + esc(o.short + ' · ' + o.name + (o.port ? '（' + o.port + '–COM）' : '（板载）')) + '</span>' +
+    '<input type="checkbox" data-out="' + esc(o.k) + '"' + (st[o.k] ? ' checked' : '') + ' />' +
+    '<em>' + (outActive(d, o.k) ? 'ON' : (st[o.k] ? '未供电' : 'OFF')) + '</em></label>').join('');
+  return '<div class="cfg-do">' + rows + '</div>' +
+    (pw ? '' : '<p class="cfg-io-warn">⚠ 设备未供电（PWR 接 +24V、GND 接地），输出不会动作。</p>');
+}
+/* MQTT I/O 终端：DI1 按钮、AO1 设定、LED / DO1 手动测试合成一组 */
+function mqttIoSummary(d) {
+  const di = mqttTermDi(d), ao = mqttTermAoPct(d), sg = mqttTermAoSig(d);
+  return 'DI1 ' + (di ? '1 闭合' : '0 断开') + ' · AO1 ' + ao + '%（' + sg.val.toFixed(sg.digits) + ' ' + sg.unit + '）· LED / DO1 手动测试';
+}
+function mqttIoHTML(d) {
+  const m = d.cfg.mqtt || {};
+  const di = mqttTermDi(d), ao = mqttTermAoPct(d), sg = mqttTermAoSig(d);
+  const cs = mqttClientState(d);
+  return '<div class="cfg-io-list">' +
+    '<div class="cfg-io-row"><span class="cfg-io-k">DI1</span>' +
+      '<button class="btn sm' + (di ? ' on' : '') + '" id="cfgDiToggle">' + (di ? 'DI1 闭合（1）→ 点击断开' : 'DI1 断开（0）→ 点击闭合') + '</button>' +
+      '<span class="cfg-mq-st">' + (cs.connected ? '变化立即发到 ' + esc(m.diTopic || 'factory/line1/di1') : '连接后变化即发布，勾「周期」还会周期重发') + '</span></div>' +
+    '<div class="cfg-io-row"><span class="cfg-io-k">AO1</span>' +
+      '<input id="cfgAoInput" type="number" min="0" max="100" step="1" value="' + ao + '" />' +
+      '<span class="cfg-mq-st">% → <b id="cfgAoSig">' + sg.val.toFixed(sg.digits) + ' ' + sg.unit + '</b></span>' +
+      '<button class="btn sm" id="cfgAoSet">设定 AO1</button>' +
+      '<select id="cfgAoMode" title="AO1 输出类型"><option value="4-20mA"' + (mqttTermAoMode(d) === '4-20mA' ? ' selected' : '') + '>4–20mA</option>' +
+      '<option value="0-10V"' + (mqttTermAoMode(d) === '0-10V' ? ' selected' : '') + '>0–10V</option></select></div>' +
+    '<div class="cfg-io-sub">输出通道（手动测试 / 订阅联动）</div>' + cfgOutRowsHTML(d) +
+  '</div>';
+}
+/* 网内其他设备的 MQTT 发布主题：给订阅端一个「我订的是谁哪一路数据」的明确清单 */
+function mqttPeerTopics(me) {
+  const list = [];
+  for (const dv of S.devices) {
+    if (me && dv.id === me.id) continue;
+    const m = dv.cfg && dv.cfg.mqtt;
+    if (!m) continue;
+    if (!(DEFS[dv.type].ports || []).some(p => p.t === 'eth')) continue;
+    if (dv.type === 'mqttClient') {
+      if (m.topic) list.push({ dev: dv.name, ch: 'AI1', topic: m.topic });
+      if (m.diTopic) list.push({ dev: dv.name, ch: 'DI1', topic: m.diTopic });
+      if (m.aoTopic) list.push({ dev: dv.name, ch: 'AO1', topic: m.aoTopic });
+    } else if (dv.type === 'node') {
+      if (m.topic) list.push({ dev: dv.name, ch: '传感器值', topic: m.topic });
+    }
+  }
+  return list;
+}
+function mqttPeerTopicsHTML(d) {
+  const peers = mqttPeerTopics(d);
+  if (!peers.length) return '';
+  return '<details class="cfg-details cfg-peer-details"><summary>网内发布主题（点选订阅）</summary><div class="cfg-peers">' +
+    peers.slice(0, 12).map(p => '<button class="cfg-peer" data-peersub="' + esc(p.topic) + '" title="' + esc(p.dev + ' · ' + p.ch + ' → ' + p.topic) + '">' +
+      esc(p.dev + ' · ' + p.ch) + '<i>' + esc(p.topic) + '</i></button>').join('') + '</div></details>';
 }
 function brokerSubsHTML(d) {
   const bs = d.state.mqb || { clients: {}, subs: [], topics: {}, retained: {} };
@@ -6051,6 +6323,28 @@ function refreshCfgLive(d) {
         const txt = sg.val.toFixed(sg.digits) + ' ' + sg.unit;
         if (aoSig.textContent !== txt) aoSig.textContent = txt;
       }
+      /* I/O 组折叠时的标题摘要随 DI / AO 变化 */
+      const smIo = document.querySelector('#cfgBody .cg-sum[data-cfsum="io"]');
+      if (smIo && typeof mqttIoSummary === 'function') {
+        const sumTxt = mqttIoSummary(d);
+        if (smIo.dataset.sum !== sumTxt) {
+          smIo.dataset.sum = sumTxt;
+          if (smIo.closest('.cfg-group').classList.contains('folded')) smIo.textContent = sumTxt;
+        }
+      }
+      /* 按通道发布面板：三路当前值实时刷新，AI 没读数时按钮置灰 */
+      if (typeof mqttChannelSpec === 'function') {
+        ['ai', 'di', 'ao'].forEach(ch => {
+          const sp = mqttChannelSpec(d, ch); if (!sp) return;
+          const el = document.getElementById('cfgPub' + ({ ai: 'Ai', di: 'Di', ao: 'Ao' }[ch]) + 'Now');
+          if (el) {
+            if (el.textContent !== sp.now) el.textContent = sp.now;
+            el.classList.toggle('bad', !sp.valid);
+          }
+          const btn = document.querySelector('#cfgBody [data-pubch="' + ch + '"]');
+          if (btn) btn.disabled = !sp.valid;
+        });
+      }
     }
   }
   if (d.type === 'broker') {
@@ -6161,6 +6455,71 @@ function bindCfgMq(d) {
     applyCfgChange(d); renderConfig();
     toast('AO1 输出类型：' + d.cfg.aoMode);
   };
+  /* 按通道发布：每行直接改该路发布主题（改完刷新网内可订阅清单） */
+  document.querySelectorAll('#cfgBody [data-pubch-topic]').forEach(inp => {
+    inp.onchange = () => {
+      const ch = inp.dataset.pubchTopic;
+      const key = ch === 'ai' ? 'topic' : ch === 'di' ? 'diTopic' : 'aoTopic';
+      const val = String(inp.value || '').trim();
+      if (val && typeof validTopicName === 'function' && !validTopicName(val)) {
+        toast('发布主题不能含 + 或 # 通配符');
+        renderConfig(); return;
+      }
+      d.cfg.mqtt[key] = val;
+      applyCfgChange(d); renderConfig();
+      toast((ch === 'ai' ? 'AI1' : ch === 'di' ? 'DI1' : 'AO1') + ' 发布主题：' + (val || '（空）'));
+    };
+  });
+  /* 按通道发布：一键把 AI1 / DI1 / AO1 当前值发到各自主题 */
+  document.querySelectorAll('#cfgBody [data-pubch]').forEach(btn => {
+    btn.onclick = () => {
+      const ch = btn.dataset.pubch;
+      if (typeof powered === 'function' && !powered(d)) return toast('设备未供电（PWR 接 +24V、GND 接地），不能发布');
+      if (!mqttClientState(d).connected) {
+        if (!mqttConnect(d)) { applyCfgChange(d); renderConfig(); return toast('尚未连接，且找不到 Broker（检查 IP/端口与网线）'); }
+        mqttAutoSubs(d);
+      }
+      const r = mqttPubChannel(d, ch, true);
+      applyCfgChange(d); renderConfig();
+      toast(r.ok ? '已发布 ' + r.label + '：' + r.topic + ' = ' + r.payload : '发布失败：' + r.err);
+    };
+  });
+  document.querySelectorAll('#cfgBody [data-pubch-on]').forEach(cb => {
+    cb.onchange = () => {
+      const ch = cb.dataset.pubchOn;
+      const key = ch === 'ai' ? 'pubAi' : ch === 'di' ? 'pubDi' : 'pubAo';
+      d.cfg.mqtt[key] = !!cb.checked;
+      applyCfgChange(d);
+      toast((ch === 'ai' ? 'AI1' : ch === 'di' ? 'DI1' : 'AO1') + ' 周期发布：' +
+        (cb.checked ? '开' : '关（仍可点「发布」立即发送）'));
+    };
+  });
+  /* 网内发布主题：点一下直接加入订阅表 */
+  document.querySelectorAll('#cfgBody [data-peersub]').forEach(btn => {
+    btn.onclick = () => {
+      const topic = btn.dataset.peersub;
+      const m = d.cfg.mqtt = d.cfg.mqtt || {};
+      m.subs = m.subs || [];
+      if (!m.subs.some(x => x && x.topic === topic)) m.subs.push({ topic, qos: 0, out: '' });
+      if (d.state && d.state.mq) d.state.mq.autoDone = false;
+      if (mqttClientState(d).connected) mqttSub(d, topic, 0);
+      applyCfgChange(d); renderConfig();
+      toast('已订阅 ' + topic + '：收到后卡片「订阅值」直接显示消息值');
+    };
+  });
+  /* 订阅主题输入框挂上「网内发布主题」候选：填主题时能看到对应设备与通道 */
+  try {
+    const peers = typeof mqttPeerTopics === 'function' ? mqttPeerTopics(d) : [];
+    if (peers.length) {
+      let dl = document.getElementById('mqPeerTopics');
+      if (!dl) { dl = document.createElement('datalist'); dl.id = 'mqPeerTopics'; document.body.appendChild(dl); }
+      dl.innerHTML = peers.map(p => '<option value="' + esc(p.topic) + '" label="' + esc(p.dev + ' · ' + p.ch) + '"></option>').join('');
+      document.querySelectorAll('#cfgBody input[data-tbl="subs"][data-col="topic"], #cfgBody #cfgSubTopic').forEach(inp => {
+        inp.setAttribute('list', 'mqPeerTopics');
+        inp.title = '可从「网内已配置的发布主题」里选：订 AI1 主题收 AI 值，订 DI1 主题收 DI 值';
+      });
+    }
+  } catch (e) {}
   bindCfgMqUnsubs(d);
 }
 function bindCfgBroker(d) {
@@ -6237,12 +6596,13 @@ function cfgSchema(d) {
   const txt = (label, obj, k, opt) => Object.assign({ k, label, type: 'text', get: () => obj[k], set: v => obj[k] = v }, opt);
   const sel = (label, obj, k, options, opt) => Object.assign({ k, label, type: 'select', options, get: () => obj[k], set: v => obj[k] = v }, opt);
 
-  G.push({ title: '基本信息', fields: [
+  G.push({ title: '基本信息', compact: true, fields: [
     txt('设备名称', d, 'name', { help: '画布上显示的名字，也会用于报文里的源/目的' }),
     { label: '设备型号', type: 'static', get: () => def.model }
   ] });
 
   /* 串口 / 从站地址 */
+  let serialGroup = null;
   if (def.role === 'slave' || def.role === 'master' || def.role === 'both' ||
       ['opcServer', 'opcClient', 'coapServer', 'coapNode', 'bacnetDev', 'bacnetClient', 'nbiotBS'].includes(d.type)) {
     const f = [];
@@ -6252,7 +6612,7 @@ function cfgSchema(d) {
     if (d.cfg.databits != null) f.push(sel('数据位', d.cfg, 'databits', [[8, '8 位'], [7, '7 位']], { help: 'Modbus RTU 固定 8 位，7 位仅用于少数老设备' }));
     if (d.cfg.stopbits != null) f.push(sel('停止位', d.cfg, 'stopbits', [[1, '1 位'], [2, '2 位']]));
     if (d.cfg.sample != null) f.push(num('采样周期 ms', d.cfg, 'sample', { min: 100, step: 100 }));
-    if (f.length) G.push({ title: def.role === 'master' ? 'RS485 口（本机串口）' : '串口 / 站址', fields: f });
+    if (f.length) serialGroup = { title: def.role === 'master' ? 'RS485 口（本机串口）' : '串口 / 站址', fields: f };
   }
 
   /* 以太网参数：IP / 端口 / 单元 ID，Modbus TCP 靠这三样定位从站
@@ -6273,14 +6633,21 @@ function cfgSchema(d) {
         ['tcpclient', 'TCP Client（主动连数据服务器）']
       ], { help: '网关：解析 MBAP 按单元 ID 找从站，最常用。透传：字节原样搬到 485，单元 ID 不起寻址作用、所有从站都收到。MQTT Client：主动连 Broker，把 485 上的读数周期发布出去。' }));
     }
-    G.push({ title: '以太网', fields: f,
-      help: isSlaveTcp
-        ? 'Modbus TCP / MQTT 客户端的定位方式 = IP:端口 + 单元 ID。主站按 IP:端口 发起连接，报文监视器里能看到完整地址。'
-        : '主站 / 服务端作为被访问方用这个 IP:端口；客户端源端口由系统临时分配。' });
+    if (serialGroup) {
+      G.push({ title: '通信参数（RS485 口 / 以太网）', fields: serialGroup.fields.concat(f),
+        help: '上半部分是 RS485 串口参数（波特率 / 校验位 / 数据位 / 停止位 / 从站地址），下半部分是以太网 IP:端口 / 单元 ID；两部分都可同时使用。',
+        sum: '波特率 / 校验位 / 地址 / IP:端口' });
+      serialGroup = null;
+    } else {
+      G.push({ title: '以太网', fields: f,
+        help: isSlaveTcp
+          ? 'Modbus TCP / MQTT 客户端的定位方式 = IP:端口 + 单元 ID。主站按 IP:端口 发起连接，报文监视器里能看到完整地址。'
+          : '主站 / 服务端作为被访问方用这个 IP:端口；客户端源端口由系统临时分配。' });
+    }
 
     /* 主站 / PLC：网口设备清单，可挂多台串口服务器 / TCP 从站 */
     if (def.role === 'master' || d.type === 'plc') {
-      G.push({ title: '网口设备（Modbus TCP 目的地址）', html: cfgTable('tcpDevs', [
+      G.push({ title: '网口设备（Modbus TCP 目的地址）', folded: true, sum: '串口服务器 / TCP 从站清单（点开添加）', html: cfgTable('tcpDevs', [
           { k: 'devId', label: '设备', type: 'select', w: '104px', options: () => {
             const opts = [['', '— 选设备 —']];
             S.devices.forEach(x => {
@@ -6306,6 +6673,7 @@ function cfgSchema(d) {
         } });
     }
   }
+  if (serialGroup) G.push(serialGroup);
 
   /* MQTT：串口服务器有自己的「MQTT 上报设置」组，这里跳过避免重复 */
   if (d.cfg.mqtt && def.role !== 'serialgw') {
@@ -6321,91 +6689,90 @@ function cfgSchema(d) {
       if (d.cfg.di == null) d.cfg.di = 0;
       if (d.cfg.ao == null) d.cfg.ao = 0;
       d.cfg.aoMode = d.cfg.aoMode === '0-10V' ? '0-10V' : '4-20mA';
+      if (m.pubAi == null) m.pubAi = true;
+      if (m.pubDi == null) m.pubDi = true;
+      if (m.pubAo == null) m.pubAo = true;
     }
-    G.push({ title: 'MQTT 连接（本机 IP / Broker 地址与端口 / 账号）', fields: [
-      txt('本机 IP', d.cfg, 'ip', { help: '客户端自己的 IP；显示在卡片型号行与 MQTT 报文的 IP:端口 列' }),
-      txt('Broker IP', m, 'brokerIp', { help: '留空 = 自动找同网段 Broker；填了就必须和 Broker 的 IP 一致，写错会连接失败' }),
-      num('Broker 端口', m, 'brokerPort', { min: 1, max: 65535, help: 'MQTT 默认 1883；必须与 Broker 的「端口」一致' }),
-      txt('客户端 ID', m, 'cid', { help: 'CONNECT 里的 ClientId；留空用设备名。与已在线客户端重名时 Broker 会踢掉旧连接（MQTT-3.1.4-2）' }),
-      txt('用户名', m, 'user', { help: 'Broker 启用了账号校验时必填' }),
-      txt('密码', m, 'pass', { help: '与 Broker 上的密码一致；空用户名 = 匿名连接' }),
-      { label: '连接状态', type: 'static', get: () => {
-        const cs = d.state.mq || {};
-        return cs.connected ? '已连接 ' + ((byId(cs.brokerId) || {}).name || '') : '未连接（点下方「连接 Broker」或控制台 connect）';
-      } }
-    ], help: '真实 MQTT 客户端填的是 Broker 的 IP:端口（默认 1883）；IP 留空时自动找同网段 Broker。本机 IP 用来区分同网段的多台终端。' });
-    G.push({ title: 'MQTT 遗嘱（LWT，CONNECT 时声明）', fields: [
-      txt('遗嘱主题', m, 'willTopic', { help: '留空 = 不启用遗嘱；异常掉线 / 断链时由 Broker 代发' }),
-      txt('遗嘱消息', m, 'willPayload', { help: '通常写 offline；订阅该主题的客户端会收到' })
-    ], help: '真实 MQTT 在 CONNECT 报文的连接标志位（Will Flag）里声明遗嘱，Broker 在客户端非正常断开（异常掉线、keepalive 超时、断链）时代发；正常 DISCONNECT 不会发布。修改后重新连接生效。' });
-    G.push({ title: 'MQTT 操作（不用命令行也能演示）',
-      html: mqttOpsHTML(d),
-      help: '① 点「连接 Broker」→ ② 订阅表里的主题自动订阅，也可在「订阅」输入框手动订阅 → ③ 用「发布 PUBLISH」或其它设备向主题发数 → ④ 下面「收到的主题」出现最近值；订阅行选了联动输出时 DO1 / LED / AO1 立即动作。' });
-    G.push({ title: '收到的主题（最近值，实时）', html: '<div id="cfgRecvLive">' + recvTopicsHTML(d) + '</div>' });
+    /* MQTT 抽屉：连接 / 高级 / 发布 / 订阅与接收 / I/O 与输出 —— 发布通道与主题同框，重复入口收进折叠区 */
     const isTerm = d.type === 'mqttClient';
-    G.push({ title: 'MQTT 发布设置', q: {
-        '上报 Topic': isTerm ? 'AI1 通道的上报主题，如 factory/line1/ai，载荷为工程量数值' : '分层主题，用 / 分隔，如 factory/line1/temp。订阅方按同样的字符串或通配符订阅',
-        'AI1 上报 Topic': 'AI1 模拟量输入的上报主题，载荷为工程量数值（如 26.5）',
-        'DI1 上报 Topic': 'DI1 开关量输入的上报主题，载荷为 1 / 0（闭合 / 断开）',
-        'AO1 上报 Topic': 'AO1 模拟量输出的反馈主题，载荷为 0–100（百分比设定值）',
-        '上报周期 ms': '自动发布间隔，设 0 关闭周期上报（手动发布与变化即时上报仍可用）',
-        'QoS': '0 最多一次（可能丢）/ 1 至少一次（可能重复）/ 2 恰好一次（开销最大）'
-      }, fields: [
-      txt(isTerm ? 'AI1 上报 Topic' : '上报 Topic', m, 'topic', { help: '支持 / 分层，如 ' + (isTerm ? 'factory/line1/ai' : 'factory/line1/temp') }),
-      ...(isTerm ? [
-        txt('DI1 上报 Topic', m, 'diTopic', { help: '开关量输入 DI1 的发布主题；状态变化时立即发布一次，并按上报周期重发（载荷 1 / 0）' }),
-        txt('AO1 上报 Topic', m, 'aoTopic', { help: '模拟量输出 AO1 的反馈主题；设定值变化时立即发布一次，并按上报周期重发（载荷 0–100）' })
-      ] : []),
-      num('上报周期 ms', m, 'report', { min: 200, step: 100, help: '设 0 关闭周期上报' }),
-      sel('QoS', m, 'qos', [[0, '0 · 最多一次'], [1, '1 · 至少一次'], [2, '2 · 恰好一次']])
-    ], help: isTerm ? 'MQTT I/O 终端把三路状态分别发布到独立主题：AI1（模拟量输入，来自 4–20mA / 0–10V 变送器）、DI1（开关量输入按钮）、AO1（模拟量输出设定值）。真实终端常用「每通道一个 Topic」或「单 Topic + JSON」两种方式，这里用每通道独立主题便于看板按数值画曲线。' : '' });
-    /* 订阅列表：连上 Broker 后自动订阅这些主题（等价于业务代码里 connect 后 sub） */
-    G.push({ title: 'MQTT 订阅（连上后自动订阅；可联动输出）',
-      html: cfgTable('subs', [
-        { k: 'topic', label: '订阅主题', w: '116px' },
-        { k: 'qos', label: 'QoS', w: '40px' },
-        { k: 'out', label: '联动输出', type: 'select', w: '108px', options: () => [['', '不联动']].concat(
-          (def.outs || []).map(o => [o.k, o.name + (o.port ? ' ' + o.port : '')]),
-          d.type === 'mqttClient' ? [['ao1', '模拟量输出 AO1']] : []) }
-      ], m.subs || []),
-      help: '支持 +（单层）与 #（多层）通配符；# 只能放最后，+ 必须独占一层。连接 Broker 后这张表会自动订阅；改表即刻同步（删掉/改名会退订旧主题）。' +
-        '「联动输出」选 LED 或 DO1 后，收到消息即切换输出：载荷 0 / off / false / 空 = 断开，非 0 数字 / on / true（及其他非空字符）= 闭合。' +
-        'MQTT I/O 终端还可选「模拟量输出 AO1」：载荷为 0–100 的数值（如 40 → AO1 = 40%），非数值会被忽略并记一条告警。' +
-        '继电器 DO1–COM 是干接点，可接指示灯（模块需先接 24V 电源）。',
-      q: {
-        '订阅主题': '要监听的主题，如 factory/line1/temp、factory/+/temp、factory/#',
-        'QoS': '订阅时向 Broker 申请的等级，实际投递取 min(发布 QoS, 订阅 QoS)',
-        '联动输出': '收到匹配消息后动作的输出：不联动只记录；LED 点亮/熄灭；DO1 闭合/断开 DO1–COM；AO1 按数值设定模拟量输出（0–100%）'
-      } });
-    /* MQTT 节点 / 客户端的开关量输出：紧跟在订阅表下面，改完联动就能手动测试 */
-    if (def.outs) {
-      const st = outState(d), pw = powered(d);
-      const rows = def.outs.map(o =>
-        '<label class="cfg-do-row"><span>' + esc(o.short + ' · ' + o.name + (o.port ? '（' + o.port + '–COM）' : '（板载）')) + '</span>' +
-        '<input type="checkbox" data-out="' + esc(o.k) + '"' + (st[o.k] ? ' checked' : '') + ' />' +
-        '<em>' + (outActive(d, o.k) ? 'ON' : (st[o.k] ? '未供电' : 'OFF')) + '</em></label>').join('');
-      G.push({ title: '输出通道（订阅可联动 · 也可手动测试）',
-        html: '<div class="cfg-do">' + rows + '</div>' +
-          '<p class="cfg-help">' + (pw ? '' : '⚠ 设备未供电（PWR 接 +24V、GND 接地），输出不会动作。') +
-          'LED 是板载指示灯；DO1 是继电器干接点（DO1–COM），可接指示灯验证。在「MQTT 订阅」表里选「联动输出」后收到消息自动切换；也可勾选这里手动测试。</p>' });
+    G.push({ title: '连接与状态',
+      topHtml: mqttConnOpsHTML(d),
+      fields: [
+        txt('本机 IP', d.cfg, 'ip', { help: '客户端自己的 IP；显示在卡片型号行与 MQTT 报文的 IP:端口 列' }),
+        txt('Broker IP', m, 'brokerIp', { help: '留空 = 自动找同网段 Broker；填了就必须和 Broker 的 IP 一致，写错会连接失败' }),
+        num('Broker 端口', m, 'brokerPort', { min: 1, max: 65535, help: 'MQTT 默认 1883；必须与 Broker 的「端口」一致' })
+      ],
+      help: '真实 MQTT 客户端填 Broker 的 IP:端口（默认 1883）；IP 留空时自动找同网段 Broker。本机 IP 用来区分同网段的多台终端。',
+      sum: '连接按钮 · 本机 IP / Broker IP / 端口' });
+
+    G.push({ title: '高级（客户端 ID / 账号 / 遗嘱）', folded: true,
+      fields: [
+        txt('客户端 ID', m, 'cid', { help: 'CONNECT 里的 ClientId；留空用设备名。与已在线客户端重名时 Broker 会踢掉旧连接（MQTT-3.1.4-2）' }),
+        txt('用户名', m, 'user', { help: 'Broker 启用了账号校验时必填' }),
+        txt('密码', m, 'pass', { help: '与 Broker 上的密码一致；空用户名 = 匿名连接' }),
+        txt('遗嘱主题', m, 'willTopic', { help: '留空 = 不启用遗嘱；异常掉线 / 断链时由 Broker 代发' }),
+        txt('遗嘱消息', m, 'willPayload', { help: '通常写 offline；订阅该主题的客户端会收到' })
+      ],
+      help: '账号用于 CONNECT 校验；ClientId 重名时 Broker 踢掉旧连接。遗嘱（LWT）在异常掉线 / 断链时由 Broker 代发，正常 DISCONNECT 不发；修改后重新连接生效。',
+      sum: '账号 / ClientId / 遗嘱（默认收起）' });
+
+    if (isTerm) {
+      G.push({ title: '发布（想发哪一路，就发哪一路）',
+        topHtml: mqttPubChHTML(d),
+        fields: [
+          num('周期上报间隔 ms', m, 'report', { min: 200, step: 100, help: '设 0 关闭周期上报；单路是否周期发在上方每行勾选「周期」' }),
+          sel('QoS', m, 'qos', [[0, '0 · 最多一次'], [1, '1 · 至少一次'], [2, '2 · 恰好一次']])
+        ],
+        html: mqttCustomPubHTML(d),
+        help: '三路各有独立主题：AI1 模拟量输入、DI1 开关量输入（0/1）、AO1 模拟量输出（0–100%）。点「发布 XX」立刻把该路当前值发到它自己的主题（DI 切换 / AO 设定变化还会自动发一次）；「周期」勾选决定按周期自动发哪几路；「周期上报间隔」设 0 关闭全部周期发布，手动发布仍可用。',
+        sum: 'AI1 / DI1 / AO1 当前值、主题、周期、发布按钮' });
+    } else {
+      G.push({ title: '发布（主题与周期）',
+        fields: [
+          txt('上报 Topic', m, 'topic', { help: '分层主题，如 factory/line1/temp；订阅方按同样字符串或通配符订阅' }),
+          num('周期上报间隔 ms', m, 'report', { min: 200, step: 100, help: '设 0 关闭周期上报（手动发布仍可用）' }),
+          sel('QoS', m, 'qos', [[0, '0 · 最多一次'], [1, '1 · 至少一次'], [2, '2 · 恰好一次']])
+        ],
+        html: mqttCustomPubHTML(d),
+        help: 'ESP32 节点内置传感器按主题周期上报；数值来自传感器信号模型。',
+        sum: '上报主题 / 周期 / QoS' });
     }
-    /* MQTT I/O 终端：DI1 开关量输入按钮 + AO1 模拟量输出值显示 */
-    if (d.type === 'mqttClient') {
-      const di = mqttTermDi(d), ao = mqttTermAoPct(d), sg = mqttTermAoSig(d), pw = powered(d);
-      G.push({ title: '开关量输入 DI1（按钮模拟）',
-        html: '<div class="cfg-mq-actions">' +
-          '<button class="btn sm' + (di ? ' on' : '') + '" id="cfgDiToggle">' + (di ? 'DI1 闭合（1）→ 点击断开' : 'DI1 断开（0）→ 点击闭合') + '</button>' +
-          '<span class="cfg-mq-st">' + (mqttClientState(d).connected ? '已连接：变化立即发布到 ' + esc(m.diTopic || 'factory/line1/di1') : '未连接：变化先保持本地，连接后按周期上报') + '</span></div>',
-        help: '真实开关量输入接按钮/干接点；这里用按钮模拟 0/1。点一下切换，也可点卡片读数行里的 DI 按钮。载荷 1=闭合、0=断开，既立即上报也按上报周期重发。' });
-      G.push({ title: '模拟量输出 AO1（值显示）',
-        html: '<div class="cfg-mq-row"><span class="lbl">AO1</span>' +
-          '<input id="cfgAoInput" type="number" min="0" max="100" step="1" value="' + ao + '" style="flex:0 0 76px" />' +
-          '<span class="cfg-mq-st">% → 实际输出 <b id="cfgAoSig">' + sg.val.toFixed(sg.digits) + ' ' + sg.unit + '</b></span>' +
-          '<button class="btn sm" id="cfgAoSet">设定 AO1</button>' +
-          '<select id="cfgAoMode" title="AO1 输出类型"><option value="4-20mA"' + (mqttTermAoMode(d) === '4-20mA' ? ' selected' : '') + '>4–20mA</option>' +
-          '<option value="0-10V"' + (mqttTermAoMode(d) === '0-10V' ? ' selected' : '') + '>0–10V</option></select></div>' +
-          '<p class="cfg-help">' + (pw ? '' : '⚠ 设备未供电（PWR 接 +24V、GND 接地），实际输出不动作；设定值仍显示与上报。') +
-          '0–100% 对应 4–20mA（或 0–10V）。可用订阅消息（订阅表「联动输出」选「模拟量输出 AO1」，载荷 0–100 数值）或控制台 <code>out ao1 50</code> 设定；同时作为看板 / 可视化终端的数据源（数值卡显示、曲线记录）。</p>' });
+
+    G.push({ title: '订阅与接收（收到即显示 · 可联动）',
+      topHtml: cfgTable('subs', [
+          { k: 'topic', label: '订阅主题', w: '124px' },
+          { k: 'qos', label: 'QoS', w: '40px' },
+          { k: 'out', label: '联动输出', type: 'select', w: '108px', options: () => [['', '不联动']].concat(
+            (def.outs || []).map(o => [o.k, o.name + (o.port ? ' ' + o.port : '')]),
+            d.type === 'mqttClient' ? [['ao1', '模拟量输出 AO1']] : []) }
+        ], m.subs || []) +
+        mqttPeerTopicsHTML(d) + mqttSubManualHTML(d),
+      html: '<div id="cfgMqSubs" class="cfg-mq-subs">' + mqttSubsHTML(d) + '</div>' +
+        '<details class="cfg-details"><summary>收到的主题（最近值，实时）</summary><div id="cfgRecvLive" class="cfg-details-b">' + recvTopicsHTML(d) + '</div></details>',
+      help: '支持 +（单层）与 #（多层）通配符；# 只能放最后，+ 必须独占一层。连接 Broker 后这张表会自动订阅；改表即刻同步（删掉/改名会退订旧主题）。收到匹配消息后卡片第二行「订阅值」直接显示消息值 + 主题名（不选联动也会显示）。要再联动就在「联动输出」里选：LED / DO1 按开关量动作（0/off/false/空 = 断开，非 0 数字 / on / true / 其他非空文本 = 闭合）；MQTT I/O 终端还可选「模拟量输出 AO1」，载荷为 0–100 数值（如 40 → AO1 = 40%），非数值忽略并记告警。',
+      q: {
+        '订阅主题': '要监听的主题：订另一台终端的「AI1 发布主题」就收到 AI 值，订「DI1 发布主题」就收到 DI 值；也可用通配符 factory/+/temp、factory/#。下方「网内发布主题」可直接点选',
+        'QoS': '订阅时向 Broker 申请的等级，实际投递取 min(发布 QoS, 订阅 QoS)',
+        '联动输出': '收到匹配消息后额外执行的动作：不联动＝只在卡片显示订阅值并记录；LED 点亮/熄灭；DO1 闭合/断开 DO1–COM；AO1 按数值设定模拟量输出（0–100%）'
+      },
+      sum: '订阅表 / 网内主题快捷订阅 / 收到的主题' });
+
+    if (isTerm) {
+      const modes = d.cfg.chModes = Array.isArray(d.cfg.chModes) ? d.cfg.chModes : [];
+      while (modes.length < 1) modes.push('4-20mA');
+      G.push({ title: 'I/O 与输出（AI1 / DI1 / AO1 / LED / DO1）', folded: true,
+        fields: [
+          { k: 'chm0', label: 'AI1 输入类型', type: 'select', options: [['4-20mA', '电流 4–20mA'], ['0-10V', '电压 0–10V']],
+            help: '一组 2 通道共用一个拨码；必须与变送器输出类型一致，否则读数会异常',
+            get: () => modes[0], set: v => { modes[0] = v; } }
+        ],
+        html: mqttIoHTML(d),
+        help: 'DI1 是开关量输入按钮（载荷 1/0，变化立即发布，勾「周期」后还会按周期重发）；AO1 是模拟量输出（0–100% → 4–20mA 或 0–10V，值显示；订阅表选「模拟量输出 AO1」后按数值设定并回发反馈）；LED / DO1 是开关量输出，可手动勾选或订阅联动。终端需 24V 供电才能连接与输出。',
+        sumKey: 'io', sum: mqttIoSummary(d) });
+    } else if (def.outs) {
+      G.push({ title: '输出通道（LED / DO1）', folded: true, html: cfgOutRowsHTML(d),
+        help: 'LED 是板载指示灯；DO1 是继电器干接点（DO1–COM），可接指示灯或 DI 模块验证。在「订阅与接收」里选「联动输出」后收到消息自动切换；也可在这里勾选手动测试。',
+        sumKey: 'io', sum: 'LED / DO1 输出状态（点开展开手动测试）' });
     }
   }
   /* 传感器：温湿度这类双路设备先选要编辑哪一路 */
@@ -6507,7 +6874,7 @@ function cfgSchema(d) {
   }
 
   /* 模拟量采集模块：每 2 个通道共享一个输入类型（真实模块的 DIP）*/
-  if (def.kind === 'io' && (def.ports || []).some(p => p.t === 'ain')) {
+  if (def.kind === 'io' && d.type !== 'mqttClient' && (def.ports || []).some(p => p.t === 'ain')) {
     const n = Number(d.cfg.channels) || 2;
     const modes = d.cfg.chModes = Array.isArray(d.cfg.chModes) ? d.cfg.chModes : [];
     const groups = Math.ceil(n / 2);
@@ -6572,11 +6939,11 @@ function cfgSchema(d) {
   }
 
   if (def.role === 'broker') {
-    G.push({ title: 'Broker 账号（启用在 CONNECT 时校验）', fields: [
+    G.push({ title: 'Broker 账号（启用在 CONNECT 时校验）', folded: true, sum: '用户名 / 密码（默认收起）', fields: [
       txt('用户名', d.cfg, 'user', { help: '留空 = 允许匿名连接；填了之后客户端 CONNECT 必须带同样的用户名' }),
       txt('密码', d.cfg, 'pass', { help: '与客户端里的密码一致，否则 CONNACK 返回 0x04 拒绝' })
     ], help: '真实 Broker（EMQX/Mosquitto）都支持账号密码；这里演示的是 CONNECT 报文里的用户名/密码字段校验。' });
-    G.push({ title: '主题变量表（把 Topic 当变量给画面绑定）', html: cfgTable('brokerVars', [
+    G.push({ title: '主题变量表（把 Topic 当变量给画面绑定）', folded: true, sum: 'Topic 映射为变量（点开编辑）', html: cfgTable('brokerVars', [
         { k: 'name', label: '变量名', w: '76px' },
         { k: 'topic', label: 'Topic', w: '130px' },
         { k: 'unit', label: '单位', w: '38px' },
@@ -6826,6 +7193,15 @@ function cfgSchema(d) {
   return G;
 }
 
+/* 配置分组折叠状态：按「设备类型 + 组标题」记住；组可带 folded 默认收起、sum 折叠摘要 */
+const cfgFoldMem = {};
+function cfgFoldKey(d, g) { return d.type + '|' + (g.key || g.title || ''); }
+function cfgGroupFolded(d, g) {
+  const key = cfgFoldKey(d, g);
+  if (Object.prototype.hasOwnProperty.call(cfgFoldMem, key)) return !!cfgFoldMem[key];
+  if (g.folded != null) return !!g.folded;
+  return /寄存器 \/ 线圈|故障注入/.test(String(g.title || ''));
+}
 function renderConfig() {
   const d = active();
   const body = document.getElementById('cfgBody');
@@ -6841,17 +7217,39 @@ function renderConfig() {
   badge.textContent = DEFS[d.type].name + ' · ' + (DEFS[d.type].role || '设备') + ' · ' + d.id;
   cfgScroll = body.scrollTop;
   const groups = cfgSchema(d);
-  body.innerHTML = groups.map(g =>
-    '<section class="cfg-group"><h4>' + esc(g.title) +
-      (g.q ? '<button class="cfg-q" title="点开看每个字段怎么填">?</button>' : '') + '</h4>' +
-    (g.q ? '<div class="cfg-qbody" hidden>' + Object.keys(g.q).map(k =>
-      '<div class="qrow"><b>' + esc(k) + '</b><span>' + esc(g.q[k]) + '</span></div>').join('') + '</div>' : '') +
-    (g.fields ? '<div class="cfg-grid">' + g.fields.filter(Boolean).map(f => f.type === 'static'
+  body.innerHTML = groups.map(g => {
+    const folded = cfgGroupFolded(d, g);
+    const sum = typeof g.sum === 'function' ? g.sum() : (g.sum || '点开查看');
+    const qbody = g.q ? '<div class="cfg-qbody" hidden>' + Object.keys(g.q).map(k =>
+      '<div class="qrow"><b>' + esc(k) + '</b><span>' + esc(g.q[k]) + '</span></div>').join('') + '</div>' : '';
+    const fields = g.fields ? '<div class="cfg-grid">' + g.fields.filter(Boolean).map(f => f.type === 'static'
       ? '<div class="cfg-f"><label>' + esc(f.label) + '</label><div class="cfg-static">' + esc(f.get()) + '</div></div>'
-      : cfgField(f)).join('') + '</div>' : '') +
-    (g.html || '') + (g.help ? '<p class="cfg-help">' + esc(g.help) + '</p>' : '') + '</section>'
-  ).join('') + '<p class="cfg-help">参数改动立即生效并写入工程；控制台命令与这里双向同步。</p>';
+      : cfgField(f)).join('') + '</div>' : '';
+    const gb = qbody + (g.topHtml || '') + fields + (g.html || '') +
+      (g.help ? '<details class="cfg-ghelp"><summary>说明</summary><p class="cfg-help">' + esc(g.help) + '</p></details>' : '');
+    if (g.compact) return '<section class="cfg-group compact">' + gb + '</section>';
+    return '<section class="cfg-group' + (folded ? ' folded' : '') + '" data-gk="' + esc(cfgFoldKey(d, g)) + '">' +
+      '<div class="cfg-gh">' +
+        '<span class="cg-aw">' + (folded ? '▸' : '▾') + '</span>' +
+        '<h4>' + esc(g.title) + (g.q ? '<button class="cfg-q" title="点开看每个字段怎么填">?</button>' : '') + '</h4>' +
+        '<span class="cg-sum"' + (g.sumKey ? ' data-cfsum="' + esc(g.sumKey) + '"' : '') +
+          ' data-sum="' + esc(sum) + '">' + esc(folded ? sum : '') + '</span>' +
+      '</div>' +
+      '<div class="cfg-gb">' + gb + '</div></section>';
+  }).join('') + '<p class="cfg-help cfg-foot">参数改动立即生效并写入工程；控制台命令与这里双向同步。</p>';
   body.scrollTop = cfgScroll;
+  /* 点击组标题折叠 / 展开（点 ? 不折叠；折叠状态按设备类型记住） */
+  body.querySelectorAll('.cfg-gh').forEach(h => {
+    h.onclick = ev => {
+      if (ev.target.closest && ev.target.closest('.cfg-q')) return;
+      const sec = h.closest('.cfg-group'); if (!sec || sec.classList.contains('compact')) return;
+      const now = !sec.classList.contains('folded');
+      sec.classList.toggle('folded', now);
+      cfgFoldMem[sec.dataset.gk] = now;
+      const aw = h.querySelector('.cg-aw'); if (aw) aw.textContent = now ? '▸' : '▾';
+      const sm = h.querySelector('.cg-sum'); if (sm) sm.textContent = now ? (sm.dataset.sum || '点开查看') : '';
+    };
+  });
   if (cfgDrawerOpen()) startCfgTimer(d);
   bindCfgEvents(d);
   bindCfgRegs(d);
@@ -6958,8 +7356,14 @@ function bindCfgEvents(d) {
   const body = document.getElementById('cfgBody');
   body.querySelectorAll('.cfg-q').forEach(btn => {
     btn.onclick = ev => {
-      ev.preventDefault();
-      const qb = btn.closest('.cfg-group').querySelector('.cfg-qbody');
+      ev.preventDefault(); ev.stopPropagation();
+      const sec = btn.closest('.cfg-group');
+      if (sec && sec.classList.contains('folded')) {
+        sec.classList.remove('folded'); cfgFoldMem[sec.dataset.gk] = false;
+        const aw = sec.querySelector('.cg-aw'); if (aw) aw.textContent = '▾';
+        const sm = sec.querySelector('.cg-sum'); if (sm) sm.textContent = '';
+      }
+      const qb = sec ? sec.querySelector('.cfg-qbody') : null;
       if (qb) qb.hidden = !qb.hidden;
     };
   });
@@ -6984,7 +7388,7 @@ function bindCfgEvents(d) {
       }
       /* 切换信号模型 / 输入类型后要重建抽屉，否则下面的参数组不会跟着换 */
       /* 这些字段会改变"下面显示哪些参数"，改完必须重建抽屉，否则看起来像"换了模式什么都没变" */
-      if (['editTarget', 'mode', 'gwMode'].includes(el.dataset.k) || /^chm\d+$/.test(el.dataset.k)) renderConfig();
+      if (['editTarget', 'mode', 'gwMode', 'topic', 'diTopic', 'aoTopic'].includes(el.dataset.k) || /^chm\d+$/.test(el.dataset.k)) renderConfig();
     };
   });
   body.querySelectorAll('[data-tbl]').forEach(el => {
@@ -8409,6 +8813,20 @@ function recordTopic(sub, topic, payload, qos) {
     if (cur.hist.length > MAX_SAMPLES) cur.hist.shift();
   }
 }
+/* 订阅端记录最近一条收到的消息：卡片「订阅值」直接显示（不需要额外选联动），数值同时进历史供看板/画面画曲线 */
+function mqttRecordRx(sub, topic, payload, qos, retained) {
+  if (!sub || !sub.state) return;
+  const raw = payload == null ? '' : String(payload);
+  const num = raw.trim() !== '' ? Number(raw) : NaN;
+  const isNum = Number.isFinite(num);
+  sub.state.rx = { topic: String(topic), payload: raw, val: isNum ? num : null, t: S.sim.t, qos: qos || 0, retained: !!retained };
+  if (isNum) {
+    const h = sub.state.rxHist = sub.state.rxHist || [];
+    h.push({ t: S.sim.t, v: num });
+    if (h.length > MAX_SAMPLES) h.shift();
+  }
+}
+
 function deliver(b, sub, topic, payload, qos, retained) {
   qos = [0, 1, 2].includes(Number(qos)) ? Number(qos) : 0;
   const mid = qos > 0 ? pid() : 0;
@@ -8418,6 +8836,7 @@ function deliver(b, sub, topic, payload, qos, retained) {
   logMQTT('RX', b, sub, fr, extra);
   sub.state.lastRx = S.sim.t; sub.state.ok++;
   recordTopic(sub, topic, payload, qos);
+  mqttRecordRx(sub, topic, payload, qos, retained);
   /* 订阅端确认：真实 MQTT 的 QoS 握手不是只发生在发布端↔Broker，Broker→订阅端同样要 ACK */
   if (qos === 1) {
     logMQTT('TX', sub, b, mqttFrame(4, { pid: mid }), { note: '订阅端收到 QoS 1 消息，回 PUBACK 确认（至少一次）。' });
@@ -8658,29 +9077,58 @@ function mqttAutoSubs(d) {
   cs.autoTopics = next;
 }
 /* MQTT I/O 终端：DI1 / AO1 变化时立即发布一次反馈（不等上报周期；真实终端通常边沿触发 + 周期心跳） */
+/* MQTT I/O 终端的发布通道：AI1 模拟量输入 / DI1 开关量输入 / AO1 模拟量输出。
+   想发布哪一路，就取哪一路的当前值和它自己的主题；三个通道互相独立。 */
+function mqttChannelSpec(d, ch) {
+  if (!d || d.type !== 'mqttClient') return null;
+  const m = (d.cfg && d.cfg.mqtt) || {};
+  if (ch === 'ai') {
+    const c = d.state && d.state.ch && d.state.ch[0];
+    let v = c && c.val != null && isFinite(c.val) && c.ok !== false ? Number(c.val) : null;
+    if (v == null && d.state && d.state.val != null && isFinite(d.state.val)) v = Number(d.state.val);
+    const unit = (c && c.unit) || '';
+    const dg = c && c.digits != null ? c.digits : 1;
+    const shown = v == null ? '' : String(Number(Number(v).toFixed(dg)));
+    return { ch: 'ai', key: 'pubAi', short: 'AI1', label: 'AI1 模拟量输入', topic: m.topic || '',
+      valid: v != null, payload: shown,
+      now: v == null ? '无读数' : Number(v).toFixed(dg) + (unit ? ' ' + unit : '') };
+  }
+  if (ch === 'di') {
+    const v = typeof mqttTermDi === 'function' ? mqttTermDi(d) : (Number(d.cfg.di) ? 1 : 0);
+    return { ch: 'di', key: 'pubDi', short: 'DI1', label: 'DI1 开关量输入', topic: m.diTopic || 'factory/line1/di1',
+      valid: true, payload: String(v), now: v ? '1（闭合）' : '0（断开）' };
+  }
+  if (ch === 'ao') {
+    const pct = typeof mqttTermAoPct === 'function' ? mqttTermAoPct(d) : (Number(d.cfg.ao) || 0);
+    const sg = typeof mqttTermAoSig === 'function' ? mqttTermAoSig(d) : { val: 4 + pct * 16 / 100, unit: 'mA', digits: 2 };
+    return { ch: 'ao', key: 'pubAo', short: 'AO1', label: 'AO1 模拟量输出', topic: m.aoTopic || 'factory/line1/ao1',
+      valid: true, payload: String(Math.round(pct * 10) / 10),
+      now: pct + '% · ' + sg.val.toFixed(sg.digits) + ' ' + sg.unit };
+  }
+  return null;
+}
+/* 发布某个通道的当前值：未连接 / 未供电 / 没读数 / 主题不合法都返回明确原因 */
+function mqttPubChannel(d, ch, silent) {
+  const sp = mqttChannelSpec(d, ch);
+  if (!sp) return { ok: false, err: '不是 MQTT I/O 终端或不支持的通道' };
+  const m = (d.cfg && d.cfg.mqtt) || {};
+  if (typeof powered === 'function' && !powered(d)) return { ok: false, err: '设备未供电（PWR 接 +24V、GND 接地）', spec: sp };
+  const cs = mqttClientState(d);
+  if (!cs.connected) return { ok: false, err: '尚未连接 Broker', spec: sp };
+  if (!sp.valid) return { ok: false, err: sp.short + ' 还没有读数（接好变送器并运行仿真）', spec: sp };
+  if (!sp.topic || !validTopicName(sp.topic)) return { ok: false, err: sp.short + ' 的发布主题为空或不合法', spec: sp };
+  const ok = mqttPub(d, sp.topic, sp.payload, m.qos || 0, false, silent !== false);
+  if (ok && typeof updatePacketsLive === 'function') updatePacketsLive();
+  return ok ? { ok: true, topic: sp.topic, payload: sp.payload, label: sp.short, spec: sp }
+    : { ok: false, err: '发布失败（请看报文监视器）', spec: sp };
+}
 function mqttPublishDiFeedback(d, why) {
   if (!d || d.type !== 'mqttClient') return false;
-  const m = d.cfg && d.cfg.mqtt; if (!m) return false;
-  if (typeof powered === 'function' && !powered(d)) return false;
-  const cs = mqttClientState(d);
-  if (!cs.connected) return false;
-  const topic = m.diTopic || 'factory/line1/di1';
-  if (!validTopicName(topic)) return false;
-  const ok = mqttPub(d, topic, String(mqttTermDi(d)), m.qos || 0, false, true);
-  if (ok && typeof updatePacketsLive === 'function') updatePacketsLive();
-  return !!ok;
+  return !!mqttPubChannel(d, 'di', true).ok;
 }
 function mqttPublishAoFeedback(d, why) {
   if (!d || d.type !== 'mqttClient') return false;
-  const m = d.cfg && d.cfg.mqtt; if (!m) return false;
-  if (typeof powered === 'function' && !powered(d)) return false;
-  const cs = mqttClientState(d);
-  if (!cs.connected) return false;
-  const topic = m.aoTopic || 'factory/line1/ao1';
-  if (!validTopicName(topic)) return false;
-  const ok = mqttPub(d, topic, String(Math.round(mqttTermAoPct(d) * 10) / 10), m.qos || 0, false, true);
-  if (ok && typeof updatePacketsLive === 'function') updatePacketsLive();
-  return !!ok;
+  return !!mqttPubChannel(d, 'ao', true).ok;
 }
 function mqttAutoReport(dt) {
   for (const d of S.devices) {
@@ -8696,16 +9144,13 @@ function mqttAutoReport(dt) {
     const period = Math.max(200, Number(m.report) || 2000);
     if (S.sim.t - (cs.lastReport || 0) < period) continue;
     cs.lastReport = S.sim.t;
-    /* MQTT I/O 终端：AI1 / DI1 / AO1 三个通道各自独立主题周期上报 */
+    /* MQTT I/O 终端：按「周期发布」勾选逐通道上报（pubAi / pubDi / pubAo，未设置视为开启） */
     if (d.type === 'mqttClient') {
-      let v = d.state.ch && d.state.ch[0] ? d.state.ch[0].val : null;
-      if (v != null && isFinite(v)) {
-        const tAi = m.topic || ('device/' + d.name + '/value');
-        if (validTopicName(tAi)) mqttPub(d, tAi, String(v), m.qos || 0, false, true);
+      for (const ch of ['ai', 'di', 'ao']) {
+        const sp = mqttChannelSpec(d, ch);
+        if (!sp || m[sp.key] === false) continue;
+        mqttPubChannel(d, ch, true);
       }
-      const tDi = m.diTopic || 'factory/line1/di1', tAo = m.aoTopic || 'factory/line1/ao1';
-      if (validTopicName(tDi)) mqttPub(d, tDi, String(mqttTermDi(d)), m.qos || 0, false, true);
-      if (validTopicName(tAo)) mqttPub(d, tAo, String(Math.round(mqttTermAoPct(d) * 10) / 10), m.qos || 0, false, true);
       if (typeof updatePacketsLive === 'function') updatePacketsLive();
       continue;
     }
@@ -8748,6 +9193,13 @@ function handleMQTTCmd(cmd, a, d) {
     mqttUnsub(d, a[1]); save(); return true;
   }
   if (cmd === 'pub' || cmd === 'publish') {
+    const pubCh = String(a[1] || '').toLowerCase();
+    if (d.type === 'mqttClient' && ['ai', 'di', 'ao'].includes(pubCh)) {
+      if (!mqttClientState(d).connected) { termPrint('尚未连接，先自动 connect…', 'dim'); if (!mqttConnect(d)) return true; }
+      const r = mqttPubChannel(d, pubCh, false);
+      termPrint(r.ok ? '已发布 ' + r.label + '：' + r.topic + ' = ' + r.payload : '发布失败：' + r.err, r.ok ? 'ok' : 'err');
+      save(); return true;
+    }
     if (!mqttClientState(d).connected) { termPrint('尚未连接，先自动 connect…', 'dim'); mqttConnect(d); }
     const qi = a.indexOf('-q'), ri = a.indexOf('-r');
     mqttPub(d, a[1], a[2], qi > 0 ? a[qi + 1] : 0, ri > 0); save(); return true;
@@ -10592,7 +11044,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.6.4'];
+  const lines = ['@project NE_IOTSIM v1.6.5'];
   for (const d of S.devices) {
     /* OPC / CoAP / BACnet 的节点表在运行态编辑：写工程前同步回 cfg，刷新/导入不丢 */
     if (typeof syncTablesToCfg === 'function') syncTablesToCfg(d);
@@ -10604,7 +11056,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.6.4', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.6.5', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* 规则命中统计是运行态 */
@@ -10737,10 +11189,12 @@ function showHelp() {
     '「订阅表 / 主题最近值（实时）」直接看谁订阅了什么、每个主题收到过什么；' +
     '「主题变量表」把 Topic 当变量（变量名 + Topic + 单位/比例），供画面绑定。<br>' +
     '② <b>MQTT 采集节点（ESP32） / MQTT I/O 终端</b>：配置抽屉里填<b>本机 IP</b>、<b>Broker IP</b> 与 <b>Broker 端口</b>（默认 1883，两者都要对上）、<b>客户端 ID</b>（留空用设备名；重名会把旧连接踢下线）；留空 IP 自动找同网段。' +
-    '「<b>MQTT 操作</b>」组点按钮即可完成<b>连接 / 正常断开 / 异常掉线 / 发布 PUBLISH / 订阅</b>，不需要背命令；下方「收到的主题」实时显示最近载荷，已订阅主题以标签列出可点 × 取消。<br>' +
-    '③ <b>订阅怎么用</b>：连接 Broker → 在「MQTT 订阅」表加主题（连接后自动订阅，支持 + 单层 / # 多层，改表即刻同步）或在「MQTT 操作」的订阅框手动订阅 → 让其它设备往该主题发布（节点/客户端/画面按钮/规则引擎都可以）→「收到的主题」出现数值；' +
-    '订阅行选了<b>联动输出</b>（LED 指示灯 / 继电器 DO1）时收到 <code>1</code> / <code>on</code> 闭合、<code>0</code> / <code>off</code> 断开，DO1–COM 接指示灯可直接看到灯亮。<br>' +
-    '④ <b>MQTT I/O 终端</b>：四类通道齐全 —— <b>AI1</b> 接 4–20mA / 0–10V 变送器（AI1+/AI1-）按周期发布；<b>DI1</b> 用卡片/抽屉按钮模拟开关量输入（0/1，变化立即发布并周期重发）；<b>DO1 + LED</b> 订阅联动开关量输出；<b>AO1</b> 模拟量输出（值显示，0–100% → 4–20mA / 0–10V），订阅表选「模拟量输出 AO1」后按数值设定并回发反馈。AI1 / DI1 / AO1 各有独立发布主题、也都作为看板/可视化终端数据源。终端需 24V 供电才能连接与输出。<br>' +
+    '抽屉分组<b>可折叠</b>（点组标题收起 / 展开，折叠时标题右侧显示当前摘要；普通字段两列排布，长说明收进组底「说明」）。<br>' +
+    '「<b>连接与状态</b>」组点按钮完成<b>连接 / 正常断开 / 异常掉线</b>；账号 / ClientId / 遗嘱收进「高级」折叠组。<br>' +
+    '「<b>发布</b>」组把 AI1 / DI1 / AO1 三路分开：每行是当前值 + 主题输入框 + 「周期」勾选 + 「发布 XX」按钮——想发哪一路就点哪一路（控制台 <code>pub ai|di|ao</code> 等价）；自定义报文收在折叠区。<br>' +
+    '③ <b>订阅怎么用</b>：在「<b>订阅与接收</b>」组 → 订阅表加主题（连接后自动订阅，支持 + 单层 / # 多层，改表即刻同步），或展开「网内发布主题」点快捷按钮（如 IO-A · AI1 → factory/line1/ai），或在「手动订阅」行填过滤器点订阅 → 让其它设备往该主题发布（另一台终端 / 节点 / 画面按钮 / 规则引擎都可以）→ 卡片第二行「<b>订阅值</b>」直接显示最近收到的值 + 主题名（不选联动也会显示）；展开「收到的主题（最近值，实时）」列出每个主题最近值；' +
+    '订阅行选了<b>联动输出</b>（LED / DO1 / AO1）时收到消息额外动作：<code>1</code> / <code>on</code> 闭合、<code>0</code> / <code>off</code> 断开，DO1–COM 接指示灯可直接看到灯亮。两台终端互发：A 点「发布 AI1」，B 订阅 A 的 AI1 主题即可看到数值 —— 没有大屏也能完成实验。<br>' +
+    '④ <b>MQTT I/O 终端</b>：四类通道齐全 —— <b>AI1</b> 接 4–20mA / 0–10V 变送器（AI1+/AI1-）；<b>DI1</b> 用卡片/抽屉按钮模拟开关量输入（0/1，变化立即发布）；<b>DO1 + LED</b> 订阅联动开关量输出；<b>AO1</b> 模拟量输出（值显示，0–100% → 4–20mA / 0–10V），订阅表选「模拟量输出 AO1」后按数值设定并回发反馈。AI1 / DI1 / AO1 各有独立发布主题与「发布」按钮，也都作为看板/可视化终端数据源；多台终端默认主题自动按 factory/line1、line2… 分线，避免串数据。终端需 24V 供电才能连接与输出。<br>' +
     '⑤ <b>可视化终端</b>：把 Broker 加进设备连接，选「主题变量表」里的变量当数据源（订阅）；' +
     '按钮组件「写入到 → MQTT 主题」，填发布主题后点按钮即发布。<br>' +
     '报文监视器里 MQTT 帧带 IP:端口（客户端临时源端口 ↔ Broker 1883）；QoS1/2 的确认（PUBACK / PUBREC / PUBREL / PUBCOMP）在发布端↔Broker 与 Broker↔订阅端两侧都有；' +
@@ -10791,7 +11245,7 @@ function showHelp() {
     'DO1 → 指示灯 IN、DO COM → 灯 COM。点开关卡片上的「闭合 / 断开」切换通断，DI 状态会同步写入寄存器 40001–40004 与线圈 1–4，' +
     '主站 <code>poll 6 40001 4</code> 就能读回；DO 模块勾选输出即写线圈，指示灯随之点亮。</p></div>' +
     '<div class="kv"><b>MQTT 四步走</b><p>把节点 / 看板的 ETH 口经交换机接到 Broker；双击节点在配置抽屉点<b>连接 Broker</b>（或 <code>connect</code>）建连；' +
-    '<code>sub factory/+/temp qos 1</code> 或在抽屉「MQTT 操作」里订阅；<code>pub factory/line1/temp 26.5 -q 1 -r</code> 或在抽屉填主题/载荷点「发布 PUBLISH」。' +
+    '<code>sub factory/+/temp qos 1</code> 或在抽屉「订阅与接收」组订阅；<code>pub factory/line1/temp 26.5 -q 1 -r</code> 或在「发布」组展开「自定义报文」填主题/载荷点「发布 PUBLISH」。' +
     '报文监视器可切「仅 MQTT」，看 CONNECT/CONNACK、PUBLISH 与 QoS 握手帧的固定头 / 主题 / 载荷解析。' +
     'Broker 侧用 <code>show clients</code> / <code>show subs</code> / <code>show topics</code> 查状态。' +
     '<code>will t p</code> + <code>drop</code> 演示遗嘱；<code>rule add 主题 &gt; 30 pub alarm/temp HIGH</code> 配置规则。</p></div>' +
@@ -10817,7 +11271,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.4 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.5 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；25 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -10976,7 +11430,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.6.4</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.6.5</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +
