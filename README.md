@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://liuyimr.github.io/NE_IOT/"><img src="https://img.shields.io/badge/在线演示-GitHub%20Pages-2f81f7?style=flat-square" alt="Live Demo"></a>
-  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.5-green?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.6-green?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/单文件-离线可用-orange?style=flat-square" alt="Single File">
   <img src="https://img.shields.io/badge/协议-10%20种-blueviolet?style=flat-square" alt="Protocols">
   <img src="https://img.shields.io/badge/实验-25%20个-blue?style=flat-square" alt="Labs">
@@ -89,7 +89,7 @@
 | 协议 | 仿真内容 |
 |---|---|
 | **Modbus RTU / TCP** | 完整帧结构、CRC16、MBAP 头、多从站轮询、01/03/05/06 功能码 |
-| **MQTT 3.1.1** | CONNECT（Clean Session / Will / 用户名密码标志位与载荷）、CONNACK、PUBLISH（变长剩余长度）、SUBSCRIBE、QoS 0/1/2 握手（发布端与订阅端两侧 ACK）、Retain（空载荷清除）、LWT、通配符、Clean Session、ClientId 冲突踢旧连接、断链检测；本机 IP / Broker IP:端口 / 账号 / 主题变量表；**MQTT I/O 终端**（1×AI + 1×DI + 1×DO + 1×AO，三路独立主题）；配置抽屉**分组折叠 + 两列字段**；「发布」组**按通道发布（AI1/DI1/AO1 当前值一键发，主题与周期同框）**；「订阅与接收」组订阅表 + 网内发布主题快捷订阅 + 手动订阅；**订阅值卡片直接显示**；按钮连接 / 断开 / 自定义发布；多台终端默认主题自动分线（line1 / line2…）不串数据 |
+| **MQTT 3.1.1** | CONNECT（Clean Session / Will / 用户名密码 / 遗嘱标志位与载荷）、CONNACK、PUBLISH（变长剩余长度）、SUBSCRIBE、QoS 0/1/2 握手（发布端与订阅端两侧 ACK）、Retain（空载荷清除）、LWT、通配符、Clean Session、ClientId 冲突踢旧连接、断链检测；**状态与控制分离**：终端/节点发布 `.../state`（Retain）并自动订阅 `.../set`，执行后回发状态主题；**Broker MQTT 变量表**：分「订阅变量（读状态主题）」与「发布变量（写控制主题）」两类（LED/DO1/AO1 成对生成，AI1/DI1/采集值只有订阅），每条带数据类型（位 BOOL / 有符号字 INT / 字 WORD / 双字 DINT / 浮点 REAL）、比例/量程，**一键从网内终端成对生成点表**，旧工程单行「读写」变量自动拆分迁移；大屏数据源只列已添加设备的变量（MQTT 经 Broker 点表），数值卡/曲线只绑订阅变量、按钮/设置值只绑发布变量（带类型校验），设备执行后状态回写；「发布」组按通道发 AI1/DI1/AO1、订阅值卡片直接显示、网内发布主题快捷订阅；多台终端默认主题自动分线（line1 / line2…） |
 | **OPC UA**（简化） | 地址空间变量节点、Browse / Read / Subscribe / Write；客户端抽屉按钮操作；服务器节点表可增删改（类型下拉 / 小数位 / 寄存器绑定）并随工程保存 |
 | **LoRaWAN**（简化） | 入网、Class A 上行、SF/BW、FCnt、RSSI/SNR、占空比 |
 | **NB-IoT**（简化） | RSRP/SINR、速率/时延、PSM 深睡与唤醒 |
