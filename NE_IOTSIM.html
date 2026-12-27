@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.6.6 (MQTT 状态/控制分离 · 订阅/发布变量 · 大屏数据源按设备过滤)
+  版本：v1.6.7 (设备合并去重 · ESP32 节点/Web 看板并入 · 拖拽落点 · 端子短标签 · 交换机单行)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -1263,6 +1263,9 @@ html[data-theme="light"] .card .ports{background:#f1f5f9}
   font-size:9px;letter-spacing:.1px;padding:0;line-height:1;text-align:center;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
 }
+/* 交换机 8 口：收紧间隙与内边距，8 个口排满一行（不再 7+1 换行） */
+.card[data-kind="network"] .ports{gap:2px;padding-left:4px;padding-right:4px}
+.card[data-kind="network"] .port{padding:0 4px;min-width:16px}
 .card .rd{padding:3px 9px 4px;min-height:22px;font-size:10px;display:flex;align-items:baseline;gap:4px;overflow:hidden}
 .card .rd b{font-size:11px;white-space:nowrap}
 .card .rd .u{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1495,7 +1498,7 @@ code{font-family:var(--mono);background:var(--bg3);border:1px solid var(--line);
 .about p{font-size:12px;line-height:1.85;color:var(--tx2);text-align:left;margin-bottom:11px}
 
 /* ---------- 标准信号：端口电气配色 / 线型 / 页面编辑器 ---------- */
-.port.p24,.port.pin{border-color:#c65561;background:#572832}
+.port.p24,.port.pin,.port.pwr{border-color:#c65561;background:#572832}
 .port.gnd,.port.ainneg{border-color:#6e7681;background:#343b43}
 .port.iout,.port.ain,.port.aout{border-color:#c9a53c;background:#54451a}
 .port.vout{border-color:#4b91d8;background:#183454}
@@ -2172,6 +2175,28 @@ html[data-theme="light"] input.cfg-pubch-t{background:#fff}
 .cfg-vars-bar{margin-bottom:8px;align-items:center;gap:6px}
 .cfg-vars-bar .cfg-mq-st{flex:1 1 140px;font-size:9.5px;color:var(--tx3);line-height:1.4}
 
+
+/* ---------- 设备库 / T 文字拖拽到画布指定位置 ---------- */
+.pal{cursor:grab;user-select:none}
+.note-btn{cursor:grab}
+.drag-ghost{
+  position:fixed;z-index:9999;left:0;top:0;transform:translate(-50%,-50%);pointer-events:none;
+  display:flex;align-items:center;gap:6px;max-width:220px;padding:6px 10px;border-radius:8px;
+  background:rgba(22,27,34,.96);border:1px solid var(--line);color:var(--tx);font-size:11px;line-height:1.2;
+  box-shadow:0 8px 24px rgba(0,0,0,.5);opacity:.92;white-space:nowrap;
+}
+.drag-ghost.ok{border-color:var(--cy);box-shadow:0 0 0 2px rgba(47,129,247,.28),0 8px 24px rgba(0,0,0,.5)}
+.drag-ghost .dg-ic svg{width:15px;height:15px;display:block;fill:none;stroke:var(--cy);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.drag-ghost .dg-nt{font-family:Georgia,"Times New Roman",serif;font-size:15px;font-weight:700;color:var(--tx2)}
+body.dragging-item{cursor:grabbing;user-select:none}
+body.dragging-item .pal{pointer-events:none}
+.stage.drop-hot::after{
+  content:"";position:absolute;left:6px;right:6px;top:6px;bottom:6px;border:1.5px dashed var(--cy);
+  border-radius:10px;pointer-events:none;opacity:.55;
+}
+.cfg-io-val{display:inline-block;min-width:18px;padding:2px 8px;border-radius:6px;border:1px solid var(--line);
+  background:var(--bg3);font-family:var(--mono);font-size:11px;color:var(--tx)}
+
 </style>
 </head>
 <body>
@@ -2242,8 +2267,8 @@ html[data-theme="light"] input.cfg-pubch-t{background:#fff}
         <div class="empty" id="empty">
           <svg class="empty-logo" viewBox="0 0 820 232" role="img" aria-label="NewE"><use href="#neweLogo" /></svg>
           <b>画布是空的</b>
-          <p>从「设备库」点选设备加入拓扑，或打开「实训实验」加载现成环境。<br />
-             <span class="empty-tip">按住卡片可拖动摆放，拖空白处可平移画布</span></p>
+          <p>从「设备库」点选或拖拽设备到画布任意位置，或打开「实训实验」加载现成环境。<br />
+             <span class="empty-tip">按住卡片可拖动摆放，拖空白处可平移画布；左下角「T 文字」也可拖到指定位置</span></p>
         </div>
         <div id="notes"></div>
       </div>
@@ -2450,56 +2475,42 @@ const DEFS = {
     ports: [{ n: 'ETH', t: 'eth' }], role: 'broker', cfg: { ip: '192.168.1.30', port: 1883 }, regs: {},
     note: '消息中心：管理连接/订阅/Retain，并转发 PUBLISH 给匹配订阅者'
   },
-  node: {
-    name: 'MQTT 采集节点（ESP32）', short: 'MQTT采集节点', kind: 'sensor', icon: 'ic-node', model: 'ESP32 / Arduino · WiFi',
-    ports: [{ n: 'ETH', t: 'eth' }, { n: 'DO1', t: 'dry' }, { n: 'COM', t: 'drycom' }],
-    role: 'client',
-    /* 板载输出：MQTT 订阅联动（或控制台 out 命令）切换，DO1 是继电器干接点可接指示灯 */
-    outs: [
-      { k: 'led', name: '板载指示灯', short: 'LED', kind: 'led' },
-      { k: 'do1', name: '继电器输出', short: 'DO1', kind: 'relay', port: 'DO1' }
-    ],
-    cfg: { ip: '192.168.1.101',
-      sensor: { base: 26, amp: 3.5, period: 15000, reg: 40001, unit: '℃', digits: 1, min: 0, max: 60 },
-      mqtt: { topic: 'factory/line1/temp', report: 2000, qos: 0, brokerIp: '', brokerPort: 1883, cid: '', user: '', pass: '',
-        ledStateTopic: 'factory/line1/node/led/state', ledCmdTopic: 'factory/line1/node/led/set',
-        do1StateTopic: 'factory/line1/node/do1/state', do1CmdTopic: 'factory/line1/node/do1/set',
-        willTopic: '', willPayload: '', willQos: 0, willRetain: false, subs: [] } },
-    regs: { 40001: 260 }, note: '双击 connect 连 Broker；可发布也可订阅，订阅可联动输出（LED 指示灯 / DO1 继电器）'
-  },
   mqttClient: {
-    name: 'MQTT I/O 终端', short: 'MQTT终端', kind: 'io', icon: 'ic-gw', model: 'MQTT 终端 · 1×AI + 1×DI + 1×DO + 1×AO · 发布/订阅',
+    name: 'MQTT I/O 终端', short: 'MQTT终端', kind: 'io', icon: 'ic-gw',
+    model: 'ESP32 / 工业终端 · AI1 + DI1 + DO1 + AO1 · 发布/订阅',
     ports: [
-      { n: 'ETH', t: 'eth' }, { n: 'AI1+', t: 'ain' }, { n: 'AI1-', t: 'ainneg' },
-      { n: 'DO1', t: 'dry' }, { n: 'COM', t: 'drycom' },
-      { n: 'PWR', t: 'pin' }, { n: 'GND', t: 'gnd' }
+      { n: 'ETH', t: 'eth' },
+      { n: 'PWR', t: 'pin' }, { n: 'GND', t: 'gnd' },
+      { n: 'AI1+', t: 'ain' }, { n: 'AI1-', t: 'ainneg' },
+      { n: 'DI1', t: 'di' }, { n: 'DO1', t: 'dry' }, { n: 'COM', t: 'drycom' },
+      { n: 'AO1+', t: 'aout' }, { n: 'AO1-', t: 'aoutneg' }
     ],
     role: 'client',
+    /* 开关量输出：DO1 是继电器干接点（可接指示灯/接触器）；LED 是板载指示灯。
+       可读可写变量：DO1（开关量，状态主题 + 控制主题）与 AO1（数值量，状态 + 控制）；
+       DI1 / AI1 是输入端子，只读（只有状态主题，没有控制主题）。
+       AI1 默认外接 4–20mA / 0–10V 变送器；「内置仿真信号」开关（simAI）用于教学演示 / 原 ESP32 内置温感场景。 */
     outs: [
       { k: 'led', name: '板载指示灯', short: 'LED', kind: 'led' },
       { k: 'do1', name: '继电器输出', short: 'DO1', kind: 'relay', port: 'DO1' }
     ],
     cfg: { ip: '192.168.1.102', channels: 1, chModes: ['4-20mA'],
-      di: 0,                 /* DI1 开关量输入：卡片/抽屉按钮模拟 0/1 */
-      ao: 0,                 /* AO1 模拟量输出：0–100% → 4–20mA / 0–10V */
-      aoMode: '4-20mA',
-      mqtt: { topic: 'factory/line1/ai', diTopic: 'factory/line1/di1', aoTopic: 'factory/line1/ao1',
+      di: 0, ao: 0, aoMode: '4-20mA',
+      simAI: false, usbPowered: false,
+      sensor: { base: 26, amp: 3.5, period: 15000, reg: 40001, unit: '℃', digits: 1, min: 0, max: 60 },
+      mqtt: { topic: 'factory/line1/ai', diTopic: 'factory/line1/di1',
+        aoTopic: 'factory/line1/ao1', aoCmdTopic: 'factory/line1/ao1/set',
         ledStateTopic: 'factory/line1/led/state', ledCmdTopic: 'factory/line1/led/set',
         do1StateTopic: 'factory/line1/do1/state', do1CmdTopic: 'factory/line1/do1/set',
-        aoCmdTopic: 'factory/line1/ao1/set',
         report: 2000, qos: 0, brokerIp: '', brokerPort: 1883, cid: '', user: '', pass: '',
         willTopic: '', willPayload: '', willQos: 0, willRetain: false, subs: [] } },
-    regs: {}, note: 'AI1 接 4–20mA / 0–10V 变送器；DI1 按钮模拟开关量输入；DO1 继电器 + LED；AO1 模拟量输出（值显示）；发布/订阅均支持'
+    regs: {},
+    note: 'AI1 接 4–20mA/0–10V 变送器（或切内置仿真信号）；DI1 接按钮/开关（只读）；DO1 继电器 + AO1 输出可读可写（状态 + 控制主题），LED 板载指示灯；PWR/GND 接 24V'
   },
   rule: {
     name: '规则引擎', kind: 'platform', icon: 'ic-rule', model: '阈值判断 / 告警联动',
     ports: [{ n: 'ETH', t: 'eth' }], role: 'rule', cfg: { rules: [] }, regs: {},
     note: '双击用 rule add / rule coil 配置：Topic 超阈值 → 发布告警或联动执行器'
-  },
-  dash: {
-    name: 'Web 看板', kind: 'app', icon: 'ic-term', model: '实时曲线 / 仪表',
-    ports: [{ n: 'ETH', t: 'eth' }], role: 'pass', appKind: 'web',
-    cfg: { page: { title: '监控首页', widgets: [] } }, regs: {}, note: '只读监控画面：绑定变量展示实时曲线 / 仪表，供浏览器查看'
   },
   /* ---- 开关量输入 / 输出（干接点） ---- */
   di: {
@@ -2582,7 +2593,7 @@ const DEFS = {
     regs: { 40001: 720 }, note: '0V=0ppm，10V=2000ppm；注意信号地与电源地共地'
   },
   ai: {
-    name: '模拟量采集从站', kind: 'io', icon: 'ic-ai', model: '2×AI · 4–20mA / 0–10V · Modbus RTU',
+    name: '模拟量采集从站', kind: 'io', icon: 'ic-ai', model: '2×/4×AI 可配 · 4–20mA / 0–10V · Modbus RTU',
     ports: [
       { n: 'A', t: 'rs485' }, { n: 'B', t: 'rs485' },
       { n: 'PWR', t: 'pin' }, { n: 'GND', t: 'gnd' },
@@ -2591,21 +2602,7 @@ const DEFS = {
     ],
     role: 'slave', cfg: { addr: 5, baud: 9600, parity: 'N', sample: 1000, channels: 2,
       chModes: ['4-20mA', '4-20mA'] },   /* 每 2 个通道共享一个输入类型开关（真实模块的 DIP）*/
-    regs: { 40001: 0, 40002: 0 }, note: '标准信号采集从站：AI 通道工程量存 40001 起，RTU 从站地址 5'
-  },
-  ai4: {
-    name: '4 路采集从站', kind: 'io', icon: 'ic-ai', model: '4×AI · 4–20mA / 0–10V · Modbus RTU',
-    ports: [
-      { n: 'A', t: 'rs485' }, { n: 'B', t: 'rs485' },
-      { n: 'PWR', t: 'pin' }, { n: 'GND', t: 'gnd' },
-      { n: 'AI1+', t: 'ain' }, { n: 'AI1-', t: 'ainneg' },
-      { n: 'AI2+', t: 'ain' }, { n: 'AI2-', t: 'ainneg' },
-      { n: 'AI3+', t: 'ain' }, { n: 'AI3-', t: 'ainneg' },
-      { n: 'AI4+', t: 'ain' }, { n: 'AI4-', t: 'ainneg' }
-    ],
-    role: 'slave', cfg: { addr: 6, baud: 9600, parity: 'N', sample: 1000, channels: 4,
-      chModes: ['4-20mA', '4-20mA'] },   /* 4 路 = 2 组，每组一个输入类型开关 */
-    regs: { 40001: 0, 40002: 0, 40003: 0, 40004: 0 }, note: '4 路标准信号采集从站：40001~40004 对应 AI1~AI4'
+    regs: { 40001: 0, 40002: 0 }, note: '标准信号采集从站：通道数 2 / 4 可配（4 路时端口多出 AI3± / AI4±）；工程量存 40001 起，RTU 从站地址默认 5'
   },
   ao: {
     name: '模拟量输出模块', kind: 'actuator', ao: true, icon: 'ic-ao',
@@ -2622,9 +2619,10 @@ const DEFS = {
     note: 'AO1=4–20mA，AO2=0–10V；40001/40002 为输出百分比 0~100'
   },
   hmi: {
-    name: '可视化终端', kind: 'app', icon: 'ic-term', model: '触摸屏 / 组态页面',
+    name: '可视化终端', kind: 'app', icon: 'ic-term', model: '组态触摸屏 / 只读 Web 看板（两种模式）',
     ports: [{ n: 'ETH', t: 'eth' }], role: 'pass', appKind: 'hmi',
-    cfg: { page: { title: '设备监控页', widgets: [] } }, regs: {}, note: '组态终端：可添加设备 / 变量，与主站 PLC 联动，可导出独立 HTML 页面'
+    cfg: { appMode: 'hmi', page: { title: '设备监控页', widgets: [] } }, regs: {},
+    note: '应用与展示：页面设置里可切模式 —— 组态终端（设备连接 / 变量 / 可写组件 / 导出 HTML）或 Web 只读看板（固定布局 / 只读监控）'
   },
   /* ---- M3：OPC UA / LoRaWAN ---- */
   opcServer: {
@@ -2706,6 +2704,71 @@ const DEFS = {
   }
 };
 
+/* 设备实例的端子表：模拟量采集从站按 cfg.channels 动态给出 2 / 4 路 AI 端子 */
+function aiChannelsOf(dev) {
+  const n = Number(dev && dev.cfg && dev.cfg.channels);
+  return n === 4 ? 4 : 2;
+}
+function portsOf(dev) {
+  const def = dev && DEFS[dev.type];
+  if (!def) return [];
+  if (dev.type === 'ai') {
+    const out = (def.ports || []).filter(p => p.t !== 'ain' && p.t !== 'ainneg').slice();
+    const n = aiChannelsOf(dev);
+    for (let i = 1; i <= n; i++) {
+      out.push({ n: 'AI' + i + '+', t: 'ain' });
+      out.push({ n: 'AI' + i + '-', t: 'ainneg' });
+    }
+    return out;
+  }
+  return def.ports || [];
+}
+/* 原「MQTT 采集节点（ESP32）」已并入 MQTT I/O 终端：旧工程 / 旧实验里的 node 配置转成终端配置
+   （保留内置仿真温度 simAI、USB/常供电兼容 usbPowered、及原来的 node 主题前缀） */
+function legacyNodeMqtt(inM) {
+  const m = Object.assign({}, inM || {});
+  const mt = /^(factory\/line(\d+))\//.exec(String(m.topic || ''));
+  const line = mt ? (Number(mt[2]) || 1) : 1;
+  const base = (typeof mqttOutTopicsForLine === 'function') ? mqttOutTopicsForLine('node', line) : {};
+  return Object.assign({
+    topic: 'factory/line1/temp', report: 2000, qos: 0, brokerIp: '', brokerPort: 1883, cid: '', user: '', pass: '',
+    willTopic: '', willPayload: '', willQos: 0, willRetain: false, subs: []
+  }, base, m, { pubDi: false, pubAo: false });
+}
+function legacyNodeCfg(cfgIn) {
+  const c = Object.assign({}, cfgIn || {});
+  c.simAI = true; c.usbPowered = true;
+  if (c.channels == null) c.channels = 1;
+  if (!Array.isArray(c.chModes) || !c.chModes.length) c.chModes = ['4-20mA'];
+  if (c.di == null) c.di = 0;
+  if (c.ao == null) c.ao = 0;
+  c.aoMode = c.aoMode === '0-10V' ? '0-10V' : '4-20mA';
+  if (!c.sensor) c.sensor = clone(DEFS.mqttClient.cfg.sensor);
+  c.mqtt = legacyNodeMqtt(c.mqtt);
+  return c;
+}
+function convertLegacyNode(d) {
+  if (!d || d.type !== 'node') return d;
+  const dev = Object.assign({}, d);
+  dev.cfg = legacyNodeCfg(dev.cfg);
+  dev.type = 'mqttClient'; dev.legacyNode = true;
+  return dev;
+}
+/* 可视化终端 / Web 看板已合并为同一台设备（应用与展示）：cfg.appMode = 'hmi'（默认，组态终端）| 'web'（只读看板） */
+function pageModeOf(d) {
+  if (!d || d.type !== 'hmi') return '';
+  return (d.cfg && d.cfg.appMode === 'web') ? 'web' : 'hmi';
+}
+function isWebBoard(d) { return pageModeOf(d) === 'web'; }
+/* 旧工程里的 Web 看板(dash) 迁移为「可视化终端 · 只读看板模式」 */
+function convertLegacyDash(d) {
+  if (!d || d.type !== 'dash') return d;
+  const dev = Object.assign({}, d, { type: 'hmi' });
+  dev.cfg = Object.assign({ page: { title: '监控页面', widgets: [], sources: [], devices: [] } }, d.cfg || {});
+  dev.cfg.appMode = 'web';
+  return dev;
+}
+
 /* 只有"需要敲指令"的设备才开控制台；其余设备只在配置抽屉里用鼠标设置 */
 const CONSOLE_ROLES = {
   master: 1, opcclient: 1, bacnetclient: 1, client: 1, broker: 1, rule: 1,
@@ -2714,7 +2777,7 @@ const CONSOLE_ROLES = {
 };
 function needsConsole(d) {
   if (!d) return false;
-  if (d.type === 'dash' || d.type === 'hmi') return false;
+  if (d.type === 'hmi') return false;
   if (CONSOLE_ROLES[DEFS[d.type].role]) return true;
   return !!DEFS[d.type].ao;   /* 模拟量输出模块用 set out */
 }
@@ -2722,11 +2785,11 @@ function needsConsole(d) {
 const PALETTE = [
   { g: '传感器与仪表', items: ['thermo', 'meter', 'tempTx', 'pressTx', 'levelTx', 'lightTx', 'co2Tx'] },
   { g: 'I/O 与执行', items: ['sw', 'lamp', 'di', 'dout', 'relay', 'ao', 'psu'] },
-  { g: '采集与主控', items: ['ai', 'ai4', 'master', 'plc'] },
+  { g: '采集与主控', items: ['ai', 'master', 'plc'] },
   { g: '网络与网关', items: ['switch', 'serialSrv', 'tcpServer', 'gateway', 'loraGw', 'nbiotBS'] },
-  { g: '协议终端', items: ['node', 'mqttClient', 'opcClient', 'bacnetClient', 'coapNode', 'loraNode', 'nbiotNode'] },
+  { g: '协议终端', items: ['mqttClient', 'opcClient', 'bacnetClient', 'coapNode', 'loraNode', 'nbiotNode'] },
   { g: '平台与服务', items: ['broker', 'rule', 'opcServer', 'loraServer', 'coapServer', 'bacnetDev'] },
-  { g: '应用与展示', items: ['dash', 'hmi'] }
+  { g: '应用与展示', items: ['hmi'] }
 ];
 
 /* ---------------- 全局状态 ---------------- */
@@ -2803,6 +2866,18 @@ function syncTablesToCfg(d) {
   }
 }
 function addDevice(type, x, y, opt) {
+  let legacyNode = false;
+  if (type === 'node') {
+    legacyNode = true; type = 'mqttClient';
+    opt = Object.assign({}, opt || {}, { cfg: legacyNodeCfg(opt && opt.cfg) });
+  } else if (type === 'ai4') {
+    type = 'ai';
+    opt = Object.assign({}, opt || {}, { cfg: Object.assign({ channels: 4, chModes: ['4-20mA', '4-20mA'] }, (opt && opt.cfg) || {}) });
+  } else if (type === 'dash') {
+    /* 旧 Web 看板 → 可视化终端（只读看板模式） */
+    type = 'hmi';
+    opt = Object.assign({}, opt || {}, { cfg: Object.assign({ appMode: 'web' }, (opt && opt.cfg) || {}) });
+  }
   const def = DEFS[type];
   if (!def) return null;
   /* 没指定坐标时，落在当前可视区域内（画布平移 / 缩放后也能看见） */
@@ -2828,12 +2903,13 @@ function addDevice(type, x, y, opt) {
   if (opt && opt.regs) Object.assign(d.regs, opt.regs);
   if (opt && opt.coils) Object.assign(d.coils, opt.coils);
   if (opt && opt.id) d.id = opt.id;
+  if (legacyNode) d.legacyNode = true;
   /* 同网段自动分配不重复的默认 IP（没手动指定时），避免多台节点/客户端同址 */
   if (d.cfg && d.cfg.ip && !(opt && opt.cfg && opt.cfg.ip)) d.cfg.ip = nextFreeIp(d.cfg.ip);
   if (typeof ensureMqttOutTopics === 'function') ensureMqttOutTopics(d);
   /* MQTT 默认主题按“产线”去重：多台终端 / 节点各用各的一整套默认主题（factory/line2/ai…），
      包含 AI/DI/AO 状态主题、输出状态/控制主题，避免两台设备抢同一主题或互相串状态 */
-  if (d.cfg && d.cfg.mqtt && (type === 'mqttClient' || type === 'node') && !(opt && opt.cfg && opt.cfg.mqtt)) {
+  if (d.cfg && d.cfg.mqtt && type === 'mqttClient' && !(opt && opt.cfg && opt.cfg.mqtt)) {
     const taken = new Set();
     for (const x of S.devices) {
       const mx = x.cfg && x.cfg.mqtt; if (!mx) continue;
@@ -2857,11 +2933,11 @@ function addDevice(type, x, y, opt) {
 const PORT_LABEL = {
   rs485: 'RS485', eth: 'ETH', p24: '+24V', pin: '24V', gnd: 'GND',
   iout: 'mA出', vout: 'V出', ain: 'AI', ainneg: 'AI-', aout: 'AO出', aoutneg: 'AO-', lora: 'LoRa RF', nb: 'NB-IoT',
-  di: 'DI', dry: '', drycom: 'COM'
+  di: 'DI', dry: '', drycom: 'COM', pwr: 'DC24V'
 };
 const COMPAT = {
   rs485: ['rs485'], eth: ['eth'],
-  p24: ['pin'], pin: ['p24'],
+  p24: ['pin', 'pwr'], pin: ['p24'], pwr: ['p24'],
   gnd: ['gnd', 'ainneg', 'aoutneg'], ainneg: ['gnd', 'ainneg', 'aoutneg'],
   aoutneg: ['gnd', 'ainneg', 'aoutneg'],
   iout: ['ain'], vout: ['ain'], aout: ['ain'], ain: ['iout', 'vout', 'aout'], lora: ['lora'], nb: ['nb'],
@@ -2869,7 +2945,7 @@ const COMPAT = {
   dry: ['di', 'dry'], di: ['dry'], drycom: ['drycom']
 };
 /* 每个端子最多接几根线（数量，不是布尔）：电源与公共地可带多台，485 允许进/出，以太网口单线 */
-const MULTI_PORT = { rs485: 2, eth: 1, gnd: 8, ainneg: 8, aoutneg: 8, p24: 8, lora: 1, nb: 1, drycom: 4 };
+const MULTI_PORT = { rs485: 2, eth: 1, gnd: 8, ainneg: 8, aoutneg: 8, p24: 8, lora: 1, nb: 1, drycom: 4, pwr: 1 };
 /* 某端口已接几根线 / 是否已满 */
 function portWireCount(devId, port) {
   return S.wires.filter(w =>
@@ -2882,12 +2958,12 @@ function portFull(devId, port, extra) {
 }
 const WIRE_COL = {
   rs485: '#d29922', eth: '#3fb950',
-  p24: '#f85149', pin: '#f85149', gnd: '#8b949e', ainneg: '#8b949e', aoutneg: '#8b949e',
+  p24: '#f85149', pin: '#f85149', pwr: '#f85149', gnd: '#8b949e', ainneg: '#8b949e', aoutneg: '#8b949e',
   iout: '#e3b341', ain: '#e3b341', aout: '#e3b341', vout: '#79b8ff', lora: '#a371f7', nb: '#39c5cf',
   di: '#56d364', dry: '#56d364', drycom: '#8b949e'
 };
 const WIRE_NAME = {
-  rs485: 'RS485 A/B', eth: 'Ethernet', p24: '+24V', pin: '+24V',
+  rs485: 'RS485 A/B', eth: 'Ethernet', p24: '+24V', pin: '+24V', pwr: 'DC24V',
   gnd: 'GND', ainneg: 'GND', aoutneg: 'AO-',
   iout: '4–20 mA', ain: '模拟量', aout: 'AO 输出', vout: '0–10 V', lora: 'LoRa RF', nb: 'NB-IoT',
   di: '开关量输入', dry: '开关量', drycom: '公共端 COM'
@@ -2895,7 +2971,7 @@ const WIRE_NAME = {
 function compatible(a, b) { return !!(a && b && (COMPAT[a] || []).includes(b)); }
 function portType(dev, port) {
   if (!dev) return null;
-  const p = (DEFS[dev.type].ports || []).find(x => x.n === port);
+  const p = portsOf(dev).find(x => x.n === port);
   return p ? p.t : null;
 }
 function otherEnd(devId, port) {
@@ -2950,9 +3026,9 @@ function grounded(devId, port) {
     if (t === 'gnd' && DEFS[nd.type].kind === 'power') return true;
     if ((t === 'gnd' || t === 'ainneg' || t === 'aoutneg') && !seen.has(key)) {
       seen.add(key);
-      for (const p of DEFS[nd.type].ports) if (p.t === 'gnd' || p.t === 'ainneg' || p.t === 'aoutneg') q.push({ d: oe.d, p: p.n });
+      for (const p of portsOf(nd)) if (p.t === 'gnd' || p.t === 'ainneg' || p.t === 'aoutneg') q.push({ d: oe.d, p: p.n });
       /* AO- 与模块 GND 在设备内部共地 */
-      if (t === 'aoutneg') for (const p of DEFS[nd.type].ports) if (p.t === 'gnd') q.push({ d: oe.d, p: p.n });
+      if (t === 'aoutneg') for (const p of portsOf(nd)) if (p.t === 'gnd') q.push({ d: oe.d, p: p.n });
     }
   }
   return false;
@@ -2968,7 +3044,7 @@ function segment(startDev, startPort, medium) {
   const seen = new Set([startDev.id]), out = [], q = [];
   /* 起点设备的同类型端口属于同一条总线：RS485 的 A / B 只是一个端口的两个端子，
      从 A 出发也要能看到接在 B 上的从站，否则第二台设备永远读不到 */
-  const startPorts = (DEFS[startDev.type].ports || []).filter(x => x.t === medium).map(x => x.n);
+  const startPorts = portsOf(startDev).filter(x => x.t === medium).map(x => x.n);
   if (startPorts.length) startPorts.forEach(x => q.push({ d: startDev, p: x }));
   else if (startPort) q.push({ d: startDev, p: startPort });
   while (q.length) {
@@ -2983,7 +3059,7 @@ function segment(startDev, startPort, medium) {
       if (!nd || seen.has(nd.id)) continue;
       if (portType(nd, oe.p) !== medium) continue;
       seen.add(nd.id); out.push(nd);
-      for (const p of DEFS[nd.type].ports) if (p.t === medium) q.push({ d: nd, p: p.n });
+      for (const p of portsOf(nd)) if (p.t === medium) q.push({ d: nd, p: p.n });
     }
   }
   return out;
@@ -3536,7 +3612,7 @@ function sampleSensors(dt) {
     const cfg = d.cfg;
     /* 一台设备可能有多路信号：温湿度传感器同时有温度与湿度模型 */
     const chans = [];
-    if (cfg.sensor) chans.push({ def: cfg.sensor, key: 'val' });
+    if (cfg.sensor && !(d.type === 'mqttClient' && !cfg.simAI)) chans.push({ def: cfg.sensor, key: 'val' });
     if (cfg.hum) chans.push({ def: cfg.hum, key: 'hum' });
     if (!chans.length) continue;
     const period = Math.max(100, Number(cfg.sample) || 1000);
@@ -3570,7 +3646,7 @@ function sampleSensors(dt) {
 }
 
 function aiChannelCount(dev) {
-  return (DEFS[dev.type].ports || []).filter(p => p.t === 'ain').length;
+  return portsOf(dev).filter(p => p.t === 'ain').length;
 }
 
 /* ---------------- 标准信号回路：4–20mA / 0–10V / 模拟量输出 ---------------- */
@@ -3692,13 +3768,24 @@ function updateAnalogChannels(hist) {
   /* AO 输出直接驱动 AI 通道：AO+ → AI+，AO- → AI- */
   for (const ai of S.devices) {
     if (DEFS[ai.type].kind !== 'io') continue;
-    for (const p of (DEFS[ai.type].ports || []).filter(x => x.t === 'ain')) {
+    for (const p of portsOf(ai).filter(x => x.t === 'ain')) {
       const oe = otherEnd(ai.id, p.n); if (!oe) continue;
-      const src = byId(oe.d); if (!src || !DEFS[src.type].ao) continue;
+      const src = byId(oe.d); if (!src) continue;
+      const mqttAo = src.type === 'mqttClient' && oe.p === 'AO1+';
+      if (!DEFS[src.type].ao && !mqttAo) continue;
       const m = /^AI(\d+)\+$/.exec(p.n), mm = /^AO(\d+)\+$/.exec(oe.p || '');
       if (!m || !mm) continue;
       const chIdx = Number(m[1]) - 1, outIdx = Number(mm[1]) - 1;
-      const o = (src.state.out || [])[outIdx]; if (!o) continue;
+      let o = null;
+      if (mqttAo) {
+        /* MQTT 终端 / ESP32 节点的 AO1 输出（0–100% → 4–20mA / 0–10V） */
+        let pw = true;
+        if (src.type === 'mqttClient' && typeof powered === 'function') pw = powered(src);
+        const pct = mqttTermAoPct(src), md = mqttTermAoMode(src), sg = mqttTermAoSig(src);
+        o = { mode: md, sig: sg.val, sigUnit: sg.unit, min: 0, max: 100, ok: pw,
+          reason: pw ? '' : 'MQTT 终端未供电（PWR/GND 未接好），AO1 无输出' };
+      } else o = (src.state.out || [])[outIdx];
+      if (!o) continue;
       const minus = p.n.replace('+', '-');
       let ok = o.ok, reason = o.reason;
       if (!otherEnd(ai.id, minus)) { ok = false; reason = minus + ' 未接线，回路未闭合'; }
@@ -3720,7 +3807,7 @@ function updateAnalogChannels(hist) {
 function linked(a, b) {
   if (!a || !b) return false;
   if (a.id === b.id) return true;
-  const pa = DEFS[a.type].ports || [], pb = DEFS[b.type].ports || [];
+  const pa = portsOf(a), pb = portsOf(b);
   const aEth = pa.some(p => p.t === 'eth'), bEth = pb.some(p => p.t === 'eth');
   const a485 = pa.some(p => p.t === 'rs485'), b485 = pb.some(p => p.t === 'rs485');
 
@@ -3748,7 +3835,8 @@ function linked(a, b) {
 /* 设备是否需要外部供电：只有带 "+" / PWR 端子的设备才检查，交换机/网关这类免供 */
 function powered(dev) {
   if (!dev) return false;
-  const ps = DEFS[dev.type].ports || [];
+  if (dev.cfg && dev.cfg.usbPowered) return true;   /* 兼容旧 ESP32 节点：USB / 常供电 */
+  const ps = portsOf(dev);
   const pins = ps.filter(p => p.t === 'pin');
   if (!pins.length) return true;                       /* 不需要外部供电的设备 */
   const gnds = ps.filter(p => p.t === 'gnd');
@@ -3921,9 +4009,9 @@ function migrateBrokerVarsAll() {
   for (const dv of S.devices) if (dv && dv.type === 'broker' && dv.cfg) ch = migrateBrokerVars(dv) || ch;
   return ch;
 }
-/* 从网内 MQTT 终端 / 节点的状态主题 + 控制主题生成 Broker 点表：
-   AI1/DI1/采集值 → 只有订阅变量；AO1/LED/DO1 → 订阅变量（状态主题）+ 发布变量（控制主题）成对生成；
-   标记 auto，可反复刷新；手动添加的变量保留。 */
+/* 从网内 MQTT I/O 终端的状态主题 + 控制主题生成 Broker 点表：
+   AI1 / DI1 输入只有订阅变量；DO1（开关量）与 AO1（数值量）为可读可写点，成对生成订阅（状态）+ 发布（控制）；
+   另有板载 LED 状态 / 控制；标记 auto，可反复刷新；手动添加的变量保留。 */
 function mqttGenerateBrokerVars(b) {
   if (!b || !b.cfg) return [];
   migrateBrokerVars(b);
@@ -3931,7 +4019,7 @@ function mqttGenerateBrokerVars(b) {
   const auto = [];
   for (const dev of S.devices) {
     if (dev.id === b.id || !dev.cfg || !dev.cfg.mqtt) continue;
-    if (dev.type !== 'mqttClient' && dev.type !== 'node') continue;
+    if (dev.type !== 'mqttClient') continue;
     if (typeof canReach === 'function' && !canReach(b, dev)) continue;
     ensureMqttOutTopics(dev);
     const m = dev.cfg.mqtt;
@@ -3951,27 +4039,20 @@ function mqttGenerateBrokerVars(b) {
       };
       auto.push(v);
     };
-    if (dev.type === 'mqttClient') {
-      const ch = dev.state && dev.state.ch && dev.state.ch[0];
-      add('sub', 'AI1 状态', 'float', { topic: m.topic, pair: dev.id + ':ai', unit: (ch && ch.unit) || '',
-        min: ch && isFinite(ch.min) ? Number(ch.min) : 0, max: ch && isFinite(ch.max) ? Number(ch.max) : 100,
-        digits: ch && ch.digits != null ? ch.digits : 1 });
-      add('sub', 'DI1 状态', 'bool', { topic: m.diTopic, pair: dev.id + ':di' });
-      add('sub', 'AO1 输出', 'float', { topic: m.aoTopic, pair: dev.id + ':ao', unit: '%', min: 0, max: 100, digits: 1 });
-      add('pub', 'AO1 控制', 'float', { cmdTopic: m.aoCmdTopic, pair: dev.id + ':ao', unit: '%', min: 0, max: 100, digits: 1 });
-      add('sub', 'LED 状态', 'bool', { topic: m.ledStateTopic, pair: dev.id + ':led' });
-      add('pub', 'LED 控制', 'bool', { cmdTopic: m.ledCmdTopic, pair: dev.id + ':led' });
-      add('sub', 'DO1 状态', 'bool', { topic: m.do1StateTopic, pair: dev.id + ':do1' });
-      add('pub', 'DO1 控制', 'bool', { cmdTopic: m.do1CmdTopic, pair: dev.id + ':do1' });
-    } else {
-      const sen = dev.cfg.sensor || {};
-      add('sub', '采集值', 'float', { topic: m.topic, pair: dev.id + ':val', unit: sen.unit || '',
-        min: Number(sen.min) || 0, max: Number(sen.max) || 100, digits: sen.digits == null ? 1 : Number(sen.digits) });
-      add('sub', 'LED 状态', 'bool', { topic: m.ledStateTopic, pair: dev.id + ':led' });
-      add('pub', 'LED 控制', 'bool', { cmdTopic: m.ledCmdTopic, pair: dev.id + ':led' });
-      add('sub', 'DO1 状态', 'bool', { topic: m.do1StateTopic, pair: dev.id + ':do1' });
-      add('pub', 'DO1 控制', 'bool', { cmdTopic: m.do1CmdTopic, pair: dev.id + ':do1' });
-    }
+    const ch = dev.state && dev.state.ch && dev.state.ch[0];
+    const sen = dev.cfg.sensor || {};
+    add('sub', 'AI1 状态', 'float', { topic: m.topic, pair: dev.id + ':ai',
+      unit: (ch && ch.unit) || sen.unit || '',
+      min: ch && isFinite(ch.min) ? Number(ch.min) : (Number(sen.min) || 0),
+      max: ch && isFinite(ch.max) ? Number(ch.max) : (Number(sen.max) || 100),
+      digits: ch && ch.digits != null ? ch.digits : (sen.digits == null ? 1 : Number(sen.digits)) });
+    add('sub', 'DI1 状态', 'bool', { topic: m.diTopic, pair: dev.id + ':di' });
+    add('sub', 'AO1 输出', 'float', { topic: m.aoTopic, pair: dev.id + ':ao', unit: '%', min: 0, max: 100, digits: 1 });
+    add('pub', 'AO1 控制', 'float', { cmdTopic: m.aoCmdTopic, pair: dev.id + ':ao', unit: '%', min: 0, max: 100, digits: 1 });
+    add('sub', 'LED 状态', 'bool', { topic: m.ledStateTopic, pair: dev.id + ':led' });
+    add('pub', 'LED 控制', 'bool', { cmdTopic: m.ledCmdTopic, pair: dev.id + ':led' });
+    add('sub', 'DO1 状态', 'bool', { topic: m.do1StateTopic, pair: dev.id + ':do1' });
+    add('pub', 'DO1 控制', 'bool', { cmdTopic: m.do1CmdTopic, pair: dev.id + ':do1' });
   }
   /* 重新生成时保留同名同方向自动变量原来的 uid，避免大屏已绑定的变量失效 */
   for (const r of auto) {
@@ -3986,7 +4067,7 @@ function seriesList(consumer) {
   const out = typeof topicSeries === 'function' ? topicSeries(consumer) : [];
   for (const d of S.devices) {
     const def = DEFS[d.type], sen = d.cfg.sensor;
-    if (sen) {
+    if (sen && d.type !== 'mqttClient') {
       out.push({
         id: d.id + ':0', devId: d.id, name: d.name, unit: sen.unit || '',
         min: Number(sen.min) || 0, max: Number(sen.max) || 100,
@@ -4004,7 +4085,20 @@ function seriesList(consumer) {
       }));
     }
     if (def.kind === 'io') {
-      (d.state.ch || []).forEach((c, i) => {
+      if (d.type === 'mqttClient') {
+        const rd = (typeof mqttAiReading === 'function') ? mqttAiReading(d) : { ok: false, val: null, digits: 1, unit: '' };
+        const ch = d.state && d.state.ch && d.state.ch[0];
+        const sen = d.cfg.sensor || {};
+        out.push({
+          id: d.id + ':0', devId: d.id, name: d.name + ' · AI1',
+          unit: rd.unit || sen.unit || '', min: ch && ch.min != null ? ch.min : (Number(sen.min) || 0),
+          max: ch && ch.max != null ? ch.max : (Number(sen.max) || 100),
+          digits: rd.digits == null ? 1 : rd.digits, val: rd.ok ? rd.val : null,
+          hist: rd.external ? ((ch && ch.hist) || []) : (d.history || []),
+          mode: 'AI1 采集值 · ' + (rd.external ? '外接变送器' : (rd.sim ? '内置仿真' : '未接变送器')),
+          status: rd.ok, srcDev: d, reachable: canReach(consumer, d)
+        });
+      } else (d.state.ch || []).forEach((c, i) => {
         if (!c) return;
         out.push({
           id: d.id + ':' + i, devId: d.id, name: d.name + ' · AI' + (i + 1),
@@ -4014,7 +4108,7 @@ function seriesList(consumer) {
         });
       });
     }
-    /* MQTT I/O 终端另外两路：DI1 开关量输入、AO1 模拟量输出（值显示 / 曲线数据源） */
+    /* MQTT 终端 / ESP32 节点另外两路：DI1 开关量输入、AO1 模拟量输出（值显示 / 曲线数据源） */
     if (d.type === 'mqttClient') {
       const sg = mqttTermAoSig(d);
       out.push({
@@ -4030,7 +4124,7 @@ function seriesList(consumer) {
       });
     }
     /* MQTT 客户端（I/O 终端 / ESP32 节点）的订阅值：最近一条订阅消息，可直接显示或画曲线 */
-    if ((d.type === 'mqttClient' || d.type === 'node') && d.state) {
+    if (d.type === 'mqttClient' && d.state) {
       const rx = d.state.rx;
       const rxNum = rx ? (rx.val != null && isFinite(rx.val) ? Number(rx.val)
         : (String(rx.payload == null ? '' : rx.payload).trim() !== '' && isFinite(Number(rx.payload)) ? Number(rx.payload) : null)) : null;
@@ -4311,6 +4405,8 @@ function mqttOutTopicsForLine(type, n) {
   };
   if (type === 'node') return {
     topic: b + '/temp',
+    diTopic: b + '/node/di1',
+    aoTopic: b + '/node/ao1', aoCmdTopic: b + '/node/ao1/set',
     ledStateTopic: b + '/node/led/state', ledCmdTopic: b + '/node/led/set',
     do1StateTopic: b + '/node/do1/state', do1CmdTopic: b + '/node/do1/set'
   };
@@ -4319,7 +4415,7 @@ function mqttOutTopicsForLine(type, n) {
 /* 旧工程可能没有状态/控制主题字段：按当前主题里的产线号补齐默认值 */
 function ensureMqttOutTopics(d) {
   if (!d || !d.cfg || !d.cfg.mqtt) return;
-  if (d.type !== 'mqttClient' && d.type !== 'node') return;
+  if (d.type !== 'mqttClient') return;
   const m = d.cfg.mqtt;
   const mt = /^(factory\/line\d+)\//.exec(String(m.topic || ''));
   const n = mt ? (Number(String(mt[1]).replace(/\D/g, '')) || 1) : 1;
@@ -4359,7 +4455,58 @@ function mqttTermAoSig(d) {
     ? { val: 4 + pct * 16 / 100, unit: 'mA', digits: 2 }
     : { val: pct * 10 / 100, unit: 'V', digits: 2 };
 }
-function mqttTermDi(d) { return Number(d && d.cfg && d.cfg.di) ? 1 : 0; }
+/* DI1 是否由外部 DI1 端子驱动（接了手动开关 / 按钮 / 继电器干接点） */
+function diExternallyDriven(d) {
+  if (!d || d.type !== 'mqttClient') return false;
+  return dryLevel(d.id, 'DI1') != null;
+}
+/* DI1 状态：接了 DI1 端子就读端子电平，没接时用抽屉 / 卡片上的模拟输入值 */
+function mqttTermDi(d) {
+  if (d && d.type === 'mqttClient') {
+    const lv = dryLevel(d.id, 'DI1');
+    if (lv != null) return lv ? 1 : 0;
+  }
+  return Number(d && d.cfg && d.cfg.di) ? 1 : 0;
+}
+/* MQTT I/O 终端 AI1：
+   ① AI1+/AI1- 外接了 4–20mA / 0–10V 变送器 → 取外部读数（含回路异常原因）；
+   ② 没外接且 simAI=true（内置仿真，兼容原 ESP32 节点 / 教学）→ 用内置仿真温度；
+   ③ 没外接且 simAI=false → 没有读数（ok:false）。 */
+function mqttAiReading(d) {
+  const sen = (d && d.cfg && d.cfg.sensor) || {};
+  const dg = sen.digits == null ? 1 : Number(sen.digits);
+  const wired = !!(typeof otherEnd === 'function' && otherEnd(d.id, 'AI1+'));
+  const ch = d && d.state && d.state.ch && d.state.ch[0];
+  if (wired) {
+    if (ch && ch.ok !== false && ch.val != null && isFinite(ch.val)) {
+      return { val: Number(ch.val), unit: ch.unit || sen.unit || '', digits: ch.digits == null ? 1 : Number(ch.digits), ok: true, external: true, sim: false };
+    }
+    return { val: null, unit: sen.unit || '', digits: dg, ok: false, external: true, sim: false,
+      reason: (ch && ch.reason) || 'AI1 回路异常（检查接线与拨码类型）' };
+  }
+  if (d && d.cfg && d.cfg.simAI) {
+    const v = d.state ? d.state.val : null;
+    const ok = v != null && isFinite(v);
+    return { val: ok ? Number(v) : null, unit: sen.unit || '', digits: dg, ok, external: false, sim: true,
+      reason: ok ? '' : '内置仿真信号尚未采样（先运行仿真）' };
+  }
+  return { val: null, unit: sen.unit || '', digits: dg, ok: false, external: false, sim: false, reason: 'AI1 未外接变送器' };
+}
+function nodeAiReading(d) { return mqttAiReading(d); }   /* 兼容旧调用名 */
+/* 外部 DI1 端子电平变化：同步到 cfg.di、记历史并立即发布 DI1 状态主题（设备固件式输入采样） */
+function syncMqttDiInputs() {
+  for (const d of S.devices) {
+    if (d.type !== 'mqttClient') continue;
+    const lv = dryLevel(d.id, 'DI1');
+    if (lv == null) continue;
+    const want = lv ? 1 : 0;
+    if ((Number(d.cfg.di) ? 1 : 0) === want) continue;
+    d.cfg.di = want;
+    const h = d.state.diHist = d.state.diHist || [];
+    h.push({ t: S.sim.t, v: want }); if (h.length > MAX_SAMPLES) h.shift();
+    if (typeof mqttPublishDiFeedback === 'function') mqttPublishDiFeedback(d, 'di');
+  }
+}
 /* 设定 AO1（0–100%）：变化时记历史；若已连接则立即发布一次反馈（调用 mqtt.js 的 helper） */
 function mqttTermSetAo(d, pct, from) {
   const v = Number(pct);
@@ -4418,6 +4565,7 @@ function tickSim(dt) {
   sampleSensors(dt);
   sampleVars();
   updateDiscrete();
+  if (typeof syncMqttDiInputs === 'function') syncMqttDiInputs();
   if (typeof mqttAutoReport === 'function') mqttAutoReport(dt);
   if (typeof opcAutoPush === 'function') opcAutoPush(dt);
   if (typeof loraAutoReport === 'function') loraAutoReport(dt);
@@ -4494,13 +4642,21 @@ let scaleCandidates = [];
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 /* ---------- 卡片渲染 ---------- */
+/* 卡片端子只显示短名（AI1- / AO1+ / +24V / DI1 …），类型放 title 提示里：
+   端子太多时再拼「AI1- · AI-」「PWR · 24V」会把卡片撑高、挤到换行。 */
 function portLabel(p) {
-  const has = Object.prototype.hasOwnProperty.call(PORT_LABEL, p.t);
-  const t = String(has ? PORT_LABEL[p.t] : (p.t || ''));
+  if (p && p.lab) return String(p.lab);
+  const n = String((p && p.n) || '');
+  if (n === 'PWR') return '+24V';         /* 电源输入统一按端子丝印写 +24V */
+  return n;
+}
+/* 鼠标悬停提示：保留端口名 + 电气类型，例如 AI1-（AI-）/ A（RS485） */
+function portTip(p) {
+  const t = PORT_LABEL[p.t] || p.t || '';
   const n = String(p.n || '');
-  if (!t) return n;                       /* 开关量端子只看端口名（NO / IN / DO1） */
-  const N = n.toUpperCase(), T = t.toUpperCase();
-  return (N === T || N.indexOf(T) === 0) ? n : n + ' · ' + t;
+  if (!t) return n;
+  const short = portLabel(p);
+  return String(t).toUpperCase() === short.toUpperCase() ? short : n + ' · ' + t;
 }
 function toggleBtn(id, on) {
   return '<i class="sw-tg' + (on ? ' on' : '') + '" data-sw="' + esc(id) + '" title="点击' +
@@ -4590,15 +4746,19 @@ function devValueBase(d) {
     };
   }
   if (def.kind === 'power') return { html: '<b>24V DC</b><span class="u">回路电源</span>', txt: '24V DC' };
-  /* MQTT I/O 终端：卡片同时给出 AI 值 / DI 按钮 / AO 值，输出小灯（LED/DO1）由 devValue 追加 */
+  /* MQTT I/O 终端 / ESP32 节点：卡片同时给出 AI 值 / DI / AO 值，输出小灯（LED/DO1）由 devValue 追加 */
   if (d.type === 'mqttClient') {
-    const ch = (d.state.ch || [])[0];
-    const aiOk = ch && ch.val != null && isFinite(ch.val) && ch.ok !== false;
-    const aiTxt = aiOk ? Number(ch.val).toFixed(ch.digits == null ? 1 : ch.digits) + (ch.unit || '') : '—';
+    let aiTxt = '—';
+    if (typeof mqttAiReading === 'function') {
+      const rd = mqttAiReading(d);
+      if (rd.ok) aiTxt = Number(rd.val).toFixed(rd.digits == null ? 1 : rd.digits) + (rd.unit || '');
+    }
     const di = mqttTermDi(d), ao = mqttTermAoPct(d), pw = powered(d);
+    const extDi = typeof diExternallyDriven === 'function' && diExternallyDriven(d);
     return {
       html: '<b>' + esc(aiTxt) + '</b><span class="u">AI</span>' +
-        ' <i class="sw-tg' + (di ? ' on' : '') + '" data-mqdi="' + esc(d.id) + '" title="点击切换 DI1 开关量输入">DI ' + (di ? '闭合' : '断开') + '</i>' +
+        ' <i class="sw-tg' + (di ? ' on' : '') + '" data-mqdi="' + esc(d.id) + '" title="' +
+          (extDi ? 'DI1 由外部端子输入（DI1–COM 接的按钮/开关）控制' : '点击切换 DI1 开关量输入（模拟外部按钮）') + '">DI ' + (di ? '闭合' : '断开') + '</i>' +
         ' <b class="ao-v' + (pw ? '' : ' off') + '" title="AO1 模拟量输出' + (pw ? '' : '（未供电，输出不动作）') + '">' + ao + '%</b><span class="u">AO</span>',
       txt: aiTxt + ' · DI ' + (di ? '闭合' : '断开') + ' · AO ' + ao + '%'
     };
@@ -4637,7 +4797,7 @@ function devValueBase(d) {
   }
   if (def.kind === 'app') {
     const nw = ((d.cfg.page || {}).widgets || []).length;
-    const isH = def.appKind === 'hmi';
+    const isH = !isWebBoard(d);
     return {
       html: '<b>' + nw + '</b><span class="u">' + (isH ? '画面组件 · 可联动变量' : '看板组件 · 只读') + '</span>',
       txt: nw + ' 个' + (isH ? '组态组件' : '看板组件')
@@ -4769,13 +4929,14 @@ function renderCard(d) {
   const val = devValue(d);
   const tag = def.role === 'master' ? '主站' : def.role === 'slave' ? '从站 ' + (d.cfg.addr || '-') :
     def.role === 'both' ? '网关' : def.role === 'serialgw' ? '串口服务器' :
-    def.appKind === 'web' ? '看板' : def.appKind === 'hmi' ? '终端' : '';
+    def.kind === 'app' ? (isWebBoard(d) ? '看板' : '终端') : '';
   /* 带以太网口的设备直接把 IP:端口 显示在型号行，比型号更有用 */
-  const hasEth = (def.ports || []).some(p => p.t === 'eth');
+  const dports = (typeof portsOf === 'function') ? portsOf(d) : (def.ports || []);
+  const hasEth = dports.some(p => p.t === 'eth');
   const mdTxt = (d.cfg && d.cfg.ip && hasEth)
     ? d.cfg.ip + (d.cfg.port != null ? ':' + d.cfg.port : '')
     : (def.name + ' · ' + def.model);
-  const ports = def.ports || [];
+  const ports = dports;
   const rs = ports.filter(p => p.t === 'rs485');
   const groupRs = rs.length >= 2;
   const portHtml = (groupRs
@@ -4783,7 +4944,7 @@ function renderCard(d) {
       rs.map(p => '<span class="gp-sub' + (otherEnd(d.id, p.n) ? ' up' : '') + '" data-p="' + esc(p.n) + '">' + esc(p.n) + '</span>').join('') +
       '</div></div>' : '') +
     ports.filter(p => !groupRs || p.t !== 'rs485').map(p =>
-      '<div class="port ' + esc(p.t) + (otherEnd(d.id, p.n) ? ' up' : '') + '" data-p="' + esc(p.n) + '" title="' + esc(portLabel(p)) + '">' +
+      '<div class="port ' + esc(p.t) + (otherEnd(d.id, p.n) ? ' up' : '') + '" data-p="' + esc(p.n) + '" title="' + esc(portTip(p)) + '">' +
         '<span class="lab">' + esc(portLabel(p)) + '</span></div>').join('');
   const el = document.createElement('div');
   el.className = 'card';
@@ -4801,7 +4962,7 @@ function renderCard(d) {
       '<button class="gear" title="设备参数（配置抽屉）">⚙</button>' +
       '<button class="x" title="删除设备">×</button></div>' +
     '<div class="rd"><i class="live' + (S.sim.running ? '' : ' stop') + '"></i>' + val.html + '</div>' +
-    ((d.type === 'mqttClient' || d.type === 'node') ? '<div class="rd rxrd">' + rxLineHTML(d) + '</div>' : '') +
+    (d.type === 'mqttClient' ? '<div class="rd rxrd">' + rxLineHTML(d) + '</div>' : '') +
     '<div class="ports">' + portHtml + '</div>';
   cardsEl.appendChild(el);
   return el;
@@ -4929,7 +5090,7 @@ stage.addEventListener('pointerdown', e => {
   /* 只排除明确的 UI 控件；缩放条 / HUD / 提示卡不参与手势，其余都算画布 */
   const t = e.target;
   if (t.closest && (t.closest('#zoomBar') || t.closest('.hud') || t.closest('#wireTip') ||
-      t.closest('.cfg-drawer') || t.closest('.term'))) return;
+      t.closest('.cfg-drawer') || t.closest('.term') || t.closest('.note-btn'))) return;
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
   /* 只对触摸启用指针捕获：鼠标一旦被 stage 捕获，后续 click/dblclick 会重定向到 stage，
      卡片就收不到双击事件了。鼠标靠 window 级 pointermove/up 已足够。 */
@@ -5120,7 +5281,7 @@ stage.addEventListener('pointerup', e => {
       if (dv) {
         S.activeDev = dv.id;
         /* 看板 / 可视化终端双击进组态编辑，其它设备进配置抽屉 */
-        if (dv.type === 'dash' || dv.type === 'hmi') {
+        if (dv.type === 'hmi') {
           renderAll();
           if (typeof openPageEditor === 'function') openPageEditor();
         } else if (typeof openConfig === 'function') openConfig(dv);
@@ -5199,7 +5360,7 @@ cardsEl.addEventListener('dblclick', e => {
   if (lastTap && lastTap.used && Date.now() - lastTap.t < 600) return;
   S.activeDev = card.dataset.id;
   const d = byId(S.activeDev);
-  if (d && (d.type === 'dash' || d.type === 'hmi')) {
+  if (d && d.type === 'hmi') {
     renderAll(); openPageEditor(); return;
   }
   /* 双击设备：配置抽屉总是开；只有需要敲指令的设备才开控制台页签 */
@@ -5211,6 +5372,10 @@ cardsEl.addEventListener('click', e => {
   if (dg) {
     e.stopPropagation();
     const d = byId(dg.dataset.mqdi); if (!d) return;
+    if (typeof diExternallyDriven === 'function' && diExternallyDriven(d)) {
+      toast(d.name + ' DI1 由外部端子输入（DI1–COM 接的按钮/开关）控制，不能在这里改');
+      return;
+    }
     const on = mqttTermSetDi(d, !mqttTermDi(d), 'card');
     refreshCardsSoft(); drawWires(); save();
     if (typeof cfgDrawerOpen === 'function' && cfgDrawerOpen() && S.activeDev === d.id && typeof renderConfig === 'function') renderConfig();
@@ -5249,6 +5414,18 @@ notesEl.addEventListener('dblclick', e => {
   const el = e.target.closest('.note'); if (!el) return;
   const n = S.notes.find(x => x.id === el.dataset.id); if (!n) return;
   editNoteInline(el, n);
+});
+/* 画布文字标签：右键删除（和卡片右键删除一致）；编辑中/触摸长按不拦截 */
+notesEl.addEventListener('contextmenu', e => {
+  const el = e.target.closest('.note'); if (!el) return;
+  if (el.classList.contains('editing') || el.isContentEditable) return;
+  if (e.pointerType === 'touch' || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) return;
+  e.preventDefault();
+  const id = el.dataset.id;
+  S.notes = S.notes.filter(x => x.id !== id);
+  if (selNote === id) selNote = null;
+  notePressTimer && clearTimeout(notePressTimer);
+  renderNotes(); save();
 });
 /* 就地编辑：双击后直接在画布上输入，不用 prompt 弹窗（很多浏览器会静默拦截） */
 function editNoteInline(el, n) {
@@ -5298,11 +5475,84 @@ stage.addEventListener('wheel', e => {
 document.getElementById('btnZoomIn').onclick = () => { S.view.k = Math.min(2.2, S.view.k * 1.15); applyView(); };
 document.getElementById('btnZoomOut').onclick = () => { S.view.k = Math.max(.4, S.view.k / 1.15); applyView(); };
 document.getElementById('btnZoomFit').onclick = () => { S.view = { x: 0, y: 0, k: 1 }; applyView(); };
+/* ---------- 设备库 / T 文字 → 拖拽放到画布指定位置 ---------- */
+let itemDrag = null, itemDropSuppress = false;
+function dropWorldPoint(cx, cy) {
+  const r = stage.getBoundingClientRect();
+  if (cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) return null;
+  const under = document.elementFromPoint(cx, cy);
+  if (under && under.closest && (under.closest('#cfgDrawer') || under.closest('.modal') ||
+      under.closest('#palette') || under.closest('.tb') || under.closest('.term'))) return null;
+  return { x: (cx - r.left - S.view.x) / S.view.k, y: (cy - r.top - S.view.y) / S.view.k };
+}
+function dropDeviceAt(type, wx, wy) {
+  const def = DEFS[type]; if (!def) return null;
+  /* 指针落在卡片中心偏上位置：x - 半个卡宽，y - 卡片头部高度 */
+  const d = addDevice(type, Math.max(4, Math.round(wx - cardWidth() / 2)), Math.max(4, Math.round(wy - 28)));
+  if (!d) return null;
+  S.activeDev = d.id;
+  if (typeof updateAnalogChannels === 'function') updateAnalogChannels(false);
+  renderAll(); save();
+  return d;
+}
+function addNoteAt(wx, wy) {
+  const n = { id: uid('n'), x: Math.max(4, Math.round(wx)), y: Math.max(4, Math.round(wy)), text: '' };
+  S.notes.push(n); renderNotes(); save();
+  return n;
+}
+function startItemDrag(e, kind, opts) {
+  if (itemDrag || e.button !== 0 || e.pointerType === 'touch') return;
+  itemDrag = { pid: e.pointerId, sx: e.clientX, sy: e.clientY, active: false, kind, ghost: null,
+    type: opts.type || '', html: opts.html || '', label: opts.label || '' };
+  window.addEventListener('pointercancel', () => {
+    if (!itemDrag) return;
+    if (itemDrag.ghost) itemDrag.ghost.remove();
+    itemDrag = null; document.body.classList.remove('dragging-item'); stage.classList.remove('drop-hot');
+  }, { once: true });
+}
+window.addEventListener('pointermove', e => {
+  if (!itemDrag || e.pointerId !== itemDrag.pid) return;
+  const dx = e.clientX - itemDrag.sx, dy = e.clientY - itemDrag.sy;
+  if (!itemDrag.active) {
+    if (Math.hypot(dx, dy) < 7) return;
+    itemDrag.active = true;
+    const g = document.createElement('div');
+    g.className = 'drag-ghost drag-' + itemDrag.kind;
+    g.innerHTML = itemDrag.html || esc(itemDrag.label);
+    document.body.appendChild(g);
+    itemDrag.ghost = g;
+    document.body.classList.add('dragging-item');
+  }
+  e.preventDefault();
+  itemDrag.ghost.style.left = e.clientX + 'px';
+  itemDrag.ghost.style.top = e.clientY + 'px';
+  const pt = dropWorldPoint(e.clientX, e.clientY);
+  itemDrag.ghost.classList.toggle('ok', !!pt);
+  stage.classList.toggle('drop-hot', !!pt);
+}, { passive: false });
+window.addEventListener('pointerup', e => {
+  if (!itemDrag || e.pointerId !== itemDrag.pid) return;
+  const it = itemDrag; itemDrag = null;
+  if (it.ghost) it.ghost.remove();
+  document.body.classList.remove('dragging-item'); stage.classList.remove('drop-hot');
+  if (!it.active) return;                    /* 没拖动：让原来的 click（加到画布）继续生效 */
+  itemDropSuppress = true; setTimeout(() => { itemDropSuppress = false; }, 0);
+  const pt = dropWorldPoint(e.clientX, e.clientY);
+  if (!pt) return;
+  if (it.kind === 'device') dropDeviceAt(it.type, pt.x, pt.y);
+  else if (it.kind === 'note') addNoteAt(pt.x, pt.y);
+});
 document.getElementById('btnNote').onclick = () => {
+  if (itemDropSuppress) return;
   const r = stage.getBoundingClientRect();
   S.notes.push({ id: uid('n'), x: Math.round((r.width / 2 - S.view.x) / S.view.k), y: Math.round((r.height / 2 - S.view.y) / S.view.k), text: '' });
   renderNotes(); save();
 };
+document.getElementById('btnNote').addEventListener('pointerdown', e => {
+  if (e.pointerType === 'touch') return;      /* 手机：点按仍在画布中央添加 */
+  e.stopPropagation();
+  startItemDrag(e, 'note', { html: '<span class="dg-nt">T</span><b>文字</b>' });
+});
 window.addEventListener('keydown', e => {
   if (e.key === 'Delete' || e.key === 'Backspace') {
     const ae = document.activeElement;
@@ -5379,7 +5629,7 @@ function renderPalette() {
         '<span class="gc">' + g.items.length + '</span></button>' +
       '<div class="palg-i">' + g.items.map(t => {
         const d = DEFS[t];
-        return '<button class="pal" data-t="' + t + '" title="点击加入画布">' +
+        return '<button class="pal" data-t="' + t + '" title="点击加入画布，或拖拽到画布指定位置">' +
           '<span class="ic"><svg viewBox="0 0 16 16">' + (ICONS[d.icon] || ICONS['ic-pc']) + '</svg></span>' +
           '<span class="tx"><b>' + esc(d.name) + '</b><span>' + esc(d.model) + '</span></span></button>';
       }).join('') + '</div></section>';
@@ -5389,7 +5639,15 @@ function renderPalette() {
 document.getElementById('palette').addEventListener('input', e => {
   if (e.target.id === 'palSearch') filterPalette();
 });
+document.getElementById('palette').addEventListener('pointerdown', e => {
+  const b = e.target.closest('.pal'); if (!b) return;
+  if (e.pointerType === 'touch') return;
+  const d = DEFS[b.dataset.t]; if (!d) return;
+  startItemDrag(e, 'device', { type: b.dataset.t,
+    html: '<span class="dg-ic"><svg viewBox="0 0 16 16">' + (ICONS[d.icon] || ICONS['ic-pc']) + '</svg></span><b>' + esc(d.name) + '</b>' });
+});
 document.getElementById('palette').addEventListener('click', e => {
+  if (itemDropSuppress) return;
   const head = e.target.closest('.palg-h');
   if (head) {
     const g = head.dataset.g;
@@ -5498,7 +5756,7 @@ const CMDS = [
   { c: 'set range <最小> <最大>', u: '修改传感器量程', need: d => !!d.cfg.sensor },
   { c: 'set out <通道> <0-100>', u: '设置模拟量输出百分比', need: d => !!DEFS[d.type].ao },
   { c: 'fault <none|break|short|over>', u: '信号故障注入', need: d => !!(d.cfg.sensor && d.cfg.sensor.signal) },
-  { c: 'page', u: '打开可视化页面编辑器', need: d => d.type === 'dash' || d.type === 'hmi' },
+  { c: 'page', u: '打开可视化页面编辑器', need: d => d.type === 'hmi' },
   { c: 'set baud <速率>', u: '串口波特率', need: d => d.cfg.baud != null },
   { c: 'set parity <N|E|O>', u: '串口校验位', need: d => d.cfg.parity != null },
   { c: 'set addr <地址>', u: '从站地址', need: d => d.cfg.addr != null },
@@ -5685,7 +5943,7 @@ function runCmd(line) {
 
   if (cmd === 'show' && a[1] === 'wiring') {
     termPrint('端口接线表（● 已接 / ○ 未接）：', 'hl');
-    for (const p of (DEFS[d.type].ports || [])) {
+    for (const p of portsOf(d)) {
       const oe = otherEnd(d.id, p.n);
       const nd = oe ? byId(oe.d) : null;
       const pl = String(PORT_LABEL[p.t] || p.t || '');
@@ -5741,7 +5999,7 @@ function runCmd(line) {
     /* 1. 接线 */
     termPrint(no() + '接线', 'dim');
     let openSig = 0;
-    (def.ports || []).forEach(p => {
+    portsOf(d).forEach(p => {
       const oe = otherEnd(d.id, p.n);
       const isSig = !!SIG_PORT[p.t];
       if (!oe && isSig) openSig++;
@@ -6451,10 +6709,15 @@ function mqttIoHTML(d) {
   const m = d.cfg.mqtt || {};
   const di = mqttTermDi(d), ao = mqttTermAoPct(d), sg = mqttTermAoSig(d);
   const cs = mqttClientState(d);
-  return '<div class="cfg-io-list">' +
-    '<div class="cfg-io-row"><span class="cfg-io-k">DI1</span>' +
+  const wired = typeof diExternallyDriven === 'function' && diExternallyDriven(d);
+  const diTopic = m.diTopic || 'factory/line1/di1';
+  const diRow = wired
+    ? '<div class="cfg-io-row"><span class="cfg-io-k">DI1</span><b class="cfg-io-val" id="cfgIoDiVal">' + di + '</b>' +
+      '<span class="cfg-mq-st">外部输入（DI1–COM 接按钮 / 开关），变化即发到 ' + esc(diTopic) + '</span></div>'
+    : '<div class="cfg-io-row"><span class="cfg-io-k">DI1</span>' +
       '<button class="btn sm' + (di ? ' on' : '') + '" id="cfgDiToggle">' + (di ? 'DI1 闭合（1）→ 点击断开' : 'DI1 断开（0）→ 点击闭合') + '</button>' +
-      '<span class="cfg-mq-st">' + (cs.connected ? '变化立即发到 ' + esc(m.diTopic || 'factory/line1/di1') : '连接后变化即发布，勾「周期」还会周期重发') + '</span></div>' +
+      '<span class="cfg-mq-st">' + (cs.connected ? '变化立即发到 ' + esc(diTopic) : 'DI1 端子未接线：模拟输入；连接后变化即发布') + '</span></div>';
+  return '<div class="cfg-io-list">' + diRow +
     '<div class="cfg-io-row"><span class="cfg-io-k">AO1</span>' +
       '<input id="cfgAoInput" type="number" min="0" max="100" step="1" value="' + ao + '" />' +
       '<span class="cfg-mq-st">% → <b id="cfgAoSig">' + sg.val.toFixed(sg.digits) + ' ' + sg.unit + '</b></span>' +
@@ -6476,8 +6739,6 @@ function mqttPeerTopics(me) {
       if (m.topic) list.push({ dev: dv.name, ch: 'AI1', topic: m.topic });
       if (m.diTopic) list.push({ dev: dv.name, ch: 'DI1', topic: m.diTopic });
       if (m.aoTopic) list.push({ dev: dv.name, ch: 'AO1', topic: m.aoTopic });
-    } else if (dv.type === 'node') {
-      if (m.topic) list.push({ dev: dv.name, ch: '传感器值', topic: m.topic });
     }
   }
   return list;
@@ -6592,6 +6853,8 @@ function refreshCfgLive(d) {
         const txt = di ? 'DI1 闭合（1）→ 点击断开' : 'DI1 断开（0）→ 点击闭合';
         if (diBtn.textContent !== txt) diBtn.textContent = txt;
       }
+      const diVal = document.getElementById('cfgIoDiVal');
+      if (diVal) { const dtxt = String(mqttTermDi(d)); if (diVal.textContent !== dtxt) diVal.textContent = dtxt; }
       const aoInp = document.getElementById('cfgAoInput');
       if (aoInp && document.activeElement !== aoInp) aoInp.value = mqttTermAoPct(d);
       const aoSig = document.getElementById('cfgAoSig');
@@ -6713,6 +6976,7 @@ function bindCfgMq(d) {
   /* MQTT I/O 终端：DI1 按钮切换 / AO1 设定 */
   const diBtn = $('cfgDiToggle');
   if (diBtn) diBtn.onclick = () => {
+    if (typeof diExternallyDriven === 'function' && diExternallyDriven(d)) return toast('DI1 由外部端子输入（DI1–COM 接的按钮 / 开关）控制，不能在这里改');
     const on = mqttTermSetDi(d, !mqttTermDi(d), 'config');
     applyCfgChange(d); renderConfig();
     toast(d.name + ' DI1 ' + (on ? '闭合（1）' : '断开（0）') + (mqttClientState(d).connected ? '，已发布' : ''));
@@ -6974,6 +7238,11 @@ function cfgSchema(d) {
       if (d.cfg.di == null) d.cfg.di = 0;
       if (d.cfg.ao == null) d.cfg.ao = 0;
       d.cfg.aoMode = d.cfg.aoMode === '0-10V' ? '0-10V' : '4-20mA';
+      if (d.cfg.simAI == null) d.cfg.simAI = false;
+      if (d.cfg.usbPowered == null) d.cfg.usbPowered = false;
+      if (!d.cfg.sensor) d.cfg.sensor = clone(DEFS.mqttClient.cfg.sensor);
+      const modes = d.cfg.chModes = Array.isArray(d.cfg.chModes) ? d.cfg.chModes : [];
+      while (modes.length < 1) modes.push('4-20mA');
       if (m.pubAi == null) m.pubAi = true;
       if (m.pubDi == null) m.pubDi = true;
       if (m.pubAo == null) m.pubAo = true;
@@ -7012,15 +7281,15 @@ function cfgSchema(d) {
         help: '三路各有独立主题：AI1 模拟量输入、DI1 开关量输入（0/1）、AO1 模拟量输出（0–100%）。点「发布 XX」立刻把该路当前值发到它自己的主题（DI 切换 / AO 设定变化还会自动发一次）；「周期」勾选决定按周期自动发哪几路；「周期上报间隔」设 0 关闭全部周期发布，手动发布仍可用。',
         sum: 'AI1 / DI1 / AO1 当前值、主题、周期、发布按钮' });
     } else {
-      G.push({ title: '发布（主题与周期）',
+      G.push({ title: '发布（AI1 采集主题与周期）',
         fields: [
-          txt('上报 Topic', m, 'topic', { help: '分层主题，如 factory/line1/temp；订阅方按同样字符串或通配符订阅' }),
+          txt('AI1 采集主题', m, 'topic', { help: 'AI1 采集值的发布主题（状态主题），如 factory/line1/temp；外接变送器未接时用内置仿真值，订阅方按同主题或通配符订阅' }),
           num('周期上报间隔 ms', m, 'report', { min: 200, step: 100, help: '设 0 关闭周期上报（手动发布仍可用）' }),
           sel('QoS', m, 'qos', [[0, '0 · 最多一次'], [1, '1 · 至少一次'], [2, '2 · 恰好一次']])
         ],
         html: mqttCustomPubHTML(d),
-        help: 'ESP32 节点内置传感器按主题周期上报；数值来自传感器信号模型。',
-        sum: '上报主题 / 周期 / QoS' });
+        help: 'ESP32 的 AI1 采集值按主题周期上报：AI1+/AI1- 外接 4–20mA / 0–10V 变送器时取外部读数（读数异常不上报）；未外接变送器时用内置仿真信号（传感器信号模型）。DI1 输入、DO1 / AO1 / LED 输出状态见「I/O 与输出」。',
+        sum: 'AI1 采集主题 / 周期 / QoS' });
     }
 
     G.push({ title: '订阅与接收（收到即显示 · 可联动）',
@@ -7045,19 +7314,29 @@ function cfgSchema(d) {
     if (isTerm) {
       const modes = d.cfg.chModes = Array.isArray(d.cfg.chModes) ? d.cfg.chModes : [];
       while (modes.length < 1) modes.push('4-20mA');
+      const simAI = !!d.cfg.simAI;
+      const ioFields = [
+        { k: 'simAI', label: 'AI1 数据源', type: 'select',
+          options: [['ext', '外接变送器（AI1+ / AI1-）'], ['sim', '内置仿真信号（教学）']],
+          help: '外接变送器：AI1+/AI1- 接 4–20mA / 0–10V 变送器，未接则无读数；内置仿真：用传感器信号模型产生 AI1 值（兼容原 ESP32 节点 / 教学演示）',
+          get: () => simAI ? 'sim' : 'ext', set: v => { d.cfg.simAI = v === 'sim'; } }
+      ];
+      if (!simAI) {
+        ioFields.push({ k: 'chm0', label: 'AI1 输入类型', type: 'select', options: [['4-20mA', '电流 4–20mA'], ['0-10V', '电压 0–10V']],
+          help: '必须与外接变送器输出类型一致（4–20mA 两线制 / 0–10V 三线制），否则读数异常',
+          get: () => modes[0], set: v => { modes[0] = v; } });
+      }
+      ioFields.push(
+        txt('LED 状态主题', m, 'ledStateTopic', { help: '设备把 LED 实际状态（0/1，Retain）发布到这里，供 Broker 变量 / 大屏状态读取' }),
+        txt('LED 控制主题', m, 'ledCmdTopic', { help: '设备连上后自动订阅这里（载荷 1/0/on/off）；执行后把状态回发 LED 状态主题' }),
+        txt('DO1 状态主题', m, 'do1StateTopic', { help: 'DO1 继电器实际状态（0/1，Retain）发布到这里，大屏/看板读这个主题（开关量可读可写 = 状态 + 控制）' }),
+        txt('DO1 控制主题', m, 'do1CmdTopic', { help: 'DO1 控制主题（载荷 1/0/on/off）；设备自动订阅，执行后回发 DO1 状态主题' }),
+        txt('AO1 控制主题', m, 'aoCmdTopic', { help: 'AO1 控制主题（载荷 0–100）；AO1 状态主题沿用「发布」行的 AO1 主题' })
+      );
       G.push({ title: 'I/O 与输出（AI1 / DI1 / AO1 / LED / DO1）', folded: true,
-        fields: [
-          { k: 'chm0', label: 'AI1 输入类型', type: 'select', options: [['4-20mA', '电流 4–20mA'], ['0-10V', '电压 0–10V']],
-            help: '一组 2 通道共用一个拨码；必须与变送器输出类型一致，否则读数会异常',
-            get: () => modes[0], set: v => { modes[0] = v; } },
-          txt('LED 状态主题', m, 'ledStateTopic', { help: '设备把 LED 实际状态（0/1，Retain）发布到这里，供 Broker 变量 / 大屏状态读取' }),
-          txt('LED 控制主题', m, 'ledCmdTopic', { help: '设备连上后自动订阅这里（载荷 1/0/on/off）；执行后把状态回发 LED 状态主题' }),
-          txt('DO1 状态主题', m, 'do1StateTopic', { help: 'DO1 继电器实际状态（0/1，Retain）发布到这里' }),
-          txt('DO1 控制主题', m, 'do1CmdTopic', { help: 'DO1 控制主题（载荷 1/0/on/off）；设备自动订阅，执行后回发 DO1 状态主题' }),
-          txt('AO1 控制主题', m, 'aoCmdTopic', { help: 'AO1 控制主题（载荷 0–100）；AO1 状态主题沿用「发布」行的 AO1 主题' })
-        ],
+        fields: ioFields,
         html: mqttIoHTML(d),
-        help: '状态与控制分开：状态主题由设备发布（大屏/看板读），控制主题由平台/大屏发布、设备自动订阅（写）；设备执行命令后把实际输出状态回发状态主题（Retain）。DI1 是开关量输入按钮（载荷 1/0，变化立即发布，勾「周期」后还会按周期重发）；AO1 是模拟量输出（0–100% → 4–20mA 或 0–10V，值显示）；LED / DO1 是开关量输出，可手动勾选或订阅控制主题。终端需 24V 供电才能连接与输出。',
+        help: '端子：AI1± 接 4–20mA / 0–10V 变送器（输入，只读；也可切「内置仿真信号」用于教学）；DI1–COM 接按钮/开关（输入，只读）；DO1–COM 继电器与 AO1 是「可读可写」点（状态主题由设备发布、控制主题由设备自动订阅，执行后回发状态）；LED 为板载指示灯。DI 未接外部端子时可用按钮模拟；PWR/GND 需接 24V 电源，未供电不能连接与输出。',
         sumKey: 'io', sum: mqttIoSummary(d) });
     } else if (def.outs) {
       G.push({ title: '输出与主题（LED / DO1：状态 / 控制）', folded: true,
@@ -7073,7 +7352,7 @@ function cfgSchema(d) {
     }
   }
   /* 传感器：温湿度这类双路设备先选要编辑哪一路 */
-  if (d.cfg.sensor) {
+  if (d.cfg.sensor && (d.type !== 'mqttClient' || d.cfg.simAI)) {
     const dual = !!d.cfg.hum;
     if (dual) {
       G.push({ title: '信号模型', fields: [
@@ -7083,7 +7362,9 @@ function cfgSchema(d) {
     }
     const isHum = dual && d.cfg.editTarget === 'hum';
     const sn = isHum ? d.cfg.hum : d.cfg.sensor;
-    G.push({ title: (dual ? (isHum ? '湿度信号模型' : '温度信号模型') : '传感器信号模型'), fields: [
+    G.push({ title: (dual ? (isHum ? '湿度信号模型' : '温度信号模型') : (d.type === 'mqttClient' ? 'AI1 内置仿真信号模型' : '传感器信号模型')),
+      help: d.type === 'mqttClient' ? '当前 AI1 数据源 = 内置仿真信号：AI1 采集值由这里产生（未外接变送器时用于教学演示）。改回「外接变送器」后以 AI1+/AI1- 接的变送器读数为准。' : undefined,
+      fields: [
       num('基准值', sn, 'base', { step: 0.1, help: '物理量围绕该值波动' }),
       num('变化幅度', sn, 'amp', { step: 0.1, help: '波动的半幅；设 0 则恒定' }),
       num('变化周期 ms', sn, 'period', { min: 100, step: 100, help: '仿真时钟驱动，周期越短曲线越密' }),
@@ -7170,8 +7451,11 @@ function cfgSchema(d) {
     ], help: '透传模式下串口服务器把字节广播到整条 485 总线，所有从站都能收到、地址不对的丢弃；网关模式按单元 ID 精确投递，这里会一直是 0。' });
   }
 
-  /* 模拟量采集模块：每 2 个通道共享一个输入类型（真实模块的 DIP）*/
+  /* 模拟量采集模块：通道数 2 / 4 可配；每 2 个通道共享一个输入类型（真实模块的 DIP）*/
   if (def.kind === 'io' && d.type !== 'mqttClient' && (def.ports || []).some(p => p.t === 'ain')) {
+    G.push({ title: '模拟量采集通道数', fields: [
+      sel('通道数', d.cfg, 'channels', [[2, '2 路（AI1–AI2）'], [4, '4 路（AI1–AI4）']], { help: '2 路 / 4 路同一型号可配：改完端口与寄存器（40001 起）自动扩展，每 2 路共用一组输入类型拨码' })
+    ] });
     const n = Number(d.cfg.channels) || 2;
     const modes = d.cfg.chModes = Array.isArray(d.cfg.chModes) ? d.cfg.chModes : [];
     const groups = Math.ceil(n / 2);
@@ -7462,15 +7746,19 @@ function cfgSchema(d) {
       help: '每条任务按自己的周期独立执行，主站会轮流发出对应请求帧。删除后立即停止。' });
   }
 
-  /* 页面 */
-  if (d.type === 'dash' || d.type === 'hmi') {
-    const isH = def.appKind === 'hmi';
-    G.push({ title: '页面设置', fields: [
+  /* 页面：可视化终端 / Web 看板合并后的设备 —— 应用类型（组态终端 / 只读看板）+ 页面标题 */
+  if (d.type === 'hmi') {
+    const isH = !isWebBoard(d);
+    G.push({ title: '页面设置（组态终端 / 只读看板）', fields: [
+      { k: 'appMode', label: '应用类型', type: 'select',
+        options: [['hmi', '可视化终端 · 组态（可写 / 可导出）'], ['web', 'Web 看板 · 只读（固定布局）']],
+        get: () => (isWebBoard(d) ? 'web' : 'hmi'),
+        set: v => { d.cfg.appMode = v === 'web' ? 'web' : 'hmi'; },
+        help: '同一台设备的两种模式：组态终端可管理设备连接 / 变量、自由编排组件、写入控制并导出独立 HTML；只读看板只放显示组件、固定布局、不提供导出' },
       txt('页面标题', d.cfg.page, 'title'),
-      { label: '类型', type: 'static', get: () => isH ? '可视化终端 · 可管理设备变量、自由编排、导出 HTML' : 'Web 看板 · 只读监控、固定布局' },
       { label: '组件数量', type: 'static', get: () => (d.cfg.page.widgets || []).length + ' 个' }
-    ], help: isH ? '双击设备打开组态编辑：左侧把设备和变量加入画面，组件绑定后可导出独立页面。'
-      : '双击设备打开看板配置：组件只读展示，布局固定不可拖动；需要设备变量管理与导出请改用「可视化终端」。' });
+    ], help: isH ? '双击设备打开组态编辑：左侧把设备和变量加入画面，组件绑定后可导出独立页面。切到「Web 看板」后卡片标「看板」、编辑器变成只读看板（无写入组件 / 不可拖动 / 不可导出）。'
+      : '当前为 Web 看板（只读）：双击打开看板配置，只能放显示组件、固定布局、不提供导出；要设备变量管理、写入控制或导出 HTML，把「应用类型」切回「可视化终端 · 组态」。' });
   }
 
   /* 寄存器 / 线圈：从站设备用鼠标直接读写，等价于控制台的 show regs / reg 命令 */
@@ -7690,7 +7978,7 @@ function bindCfgEvents(d) {
       /* 这些字段会改变"下面显示哪些参数"，改完必须重建抽屉，否则看起来像"换了模式什么都没变" */
       /* 遗嘱字段改动后立即同步到当前会话 & Broker 登记的 will（重连时也会带上） */
       /* 输出状态/控制主题改了：已连接时重新同步控制主题订阅（取消旧的、订阅新的） */
-      if (['ledStateTopic', 'ledCmdTopic', 'do1StateTopic', 'do1CmdTopic', 'aoCmdTopic'].includes(el.dataset.k) && d.cfg.mqtt) {
+      if (['diTopic', 'aoTopic', 'ledStateTopic', 'ledCmdTopic', 'do1StateTopic', 'do1CmdTopic', 'aoCmdTopic'].includes(el.dataset.k) && d.cfg.mqtt) {
         if (typeof mqttAutoControlSubs === 'function') mqttAutoControlSubs(d);
       }
       if ((el.dataset.k === 'willTopic' || el.dataset.k === 'willPayload') && d.cfg.mqtt) {
@@ -7704,6 +7992,9 @@ function bindCfgEvents(d) {
       }
       /* 切换信号模型 / 输入类型后要重建抽屉，否则下面的参数组不会跟着换 */
       /* 这些字段会改变"下面显示哪些参数"，改完必须重建抽屉，否则看起来像"换了模式什么都没变" */
+      if (el.dataset.k === 'channels') { if (typeof renderAll === 'function') renderAll(); renderConfig(); return; }
+      if (el.dataset.k === 'simAI') { renderConfig(); return; }
+      if (el.dataset.k === 'appMode') { if (typeof renderAll === 'function') renderAll(); renderConfig(); return; }
       if (['editTarget', 'mode', 'gwMode', 'topic', 'diTopic', 'aoTopic'].includes(el.dataset.k) || /^chm\d+$/.test(el.dataset.k)) renderConfig();
     };
   });
@@ -7940,7 +8231,7 @@ function pgVarList(consumer, purpose, devices) {
   const d = consumer || null;
   let allowed = null;
   if (Array.isArray(devices)) allowed = new Set(devices);
-  else if (d && d.cfg && (d.type === 'dash' || d.type === 'hmi')) allowed = new Set(pageOf(d).devices || []);
+  else if (d && d.cfg && d.type === 'hmi') allowed = new Set(pageOf(d).devices || []);
   return seriesList(consumer).filter(s => {
     if (!s.varDef) return false;
     if (allowed && !allowed.has(s.owner ? s.owner.id : s.devId)) return false;
@@ -8036,8 +8327,8 @@ function stopPagePreview() { if (pageTimer) { clearInterval(pageTimer); pageTime
 
 function openPageEditor() {
   const d = active();
-  if (!d) return toast('请先点选「Web 看板」或「可视化终端」');
-  if (d.type !== 'dash' && d.type !== 'hmi') return toast('只有看板 / 可视化终端支持页面编辑');
+  if (!d) return toast('请先点选「可视化终端」');
+  if (d.type !== 'hmi') return toast('只有可视化终端（含 Web 看板模式）支持页面编辑');
   const p = pageOf(d);
   pageEdit = { devId: d.id, page: clone(p), sel: 0, drag: -1, preview: false };
   renderPageEditor();
@@ -8152,7 +8443,7 @@ function pgPropHTML() {
   const isWriteW = w.t === 'button' || w.t === 'setter';
   /* 显示类组件只能选订阅变量；按钮 / 设置值只能选发布变量（或主站 / PLC 变量） */
   const ss = pgVarList(owner, w.t === 'text' ? 'all' : (isWriteW ? 'write' : 'read'), pageEdit.page.devices || []);
-  const isH = owner && DEFS[owner.type].appKind === 'hmi';
+  const isH = !!owner && !isWebBoard(owner);
   const added = new Set(isH ? (pageEdit.page.sources || []) : []);
   /* 可视化终端：已加入画面的变量排前面并标 ★；看板：全量只读 */
   const ordered = isH ? ss.slice().sort((a, b) => (added.has(b.id) ? 1 : 0) - (added.has(a.id) ? 1 : 0)) : ss;
@@ -8493,8 +8784,9 @@ function bindPageProp() {
 function renderPageEditor() {
   stopPagePreview();
   const p = pageEdit.page, d = byId(pageEdit.devId);
-  const isHMI = DEFS[d.type].appKind === 'hmi';
+  const isHMI = !isWebBoard(d);            /* 组态终端模式：可拖动 / 导出 / 写入组件；Web 看板模式只读固定布局 */
   pageEdit.draggable = isHMI;
+  const pageTypes = isHMI ? PG_TYPES : PG_TYPES.filter(x => x.t !== 'button' && x.t !== 'setter');
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>' + (isHMI ? '组态编辑' : '看板配置') + ' · ' + esc(d.name) + '</h2>' +
     '<button class="btn sm" id="pgSave">保存</button>' +
@@ -8504,15 +8796,15 @@ function renderPageEditor() {
     '<div class="mb pe-body"><div class="pe-title"><label>页面标题<input id="pgTitle" value="' + esc(p.title || '') + '"></label>' +
     '<span class="hint">' + (isHMI
       ? '先添加设备连接（按 IP 区分），数据源只列已添加设备的变量；MQTT 经 Broker 点表（订阅读状态 / 发布写控制）。可拖组件排序，导出独立画面'
-      : '只读看板：绑定已添加设备的变量展示实时数据，供浏览器查看') + '</span></div>' +
+      : '只读看板：绑定已添加设备的变量展示实时数据，组件固定布局、只放显示组件，不提供导出') + '</span></div>' +
     '<div class="pe-wrap"><div class="pe-palette">' +
     '<h4>设备连接（按 IP 区分）</h4><div id="pgDevices">' + pgDevicesHTML(d, p) + '</div>' +
     '<h4>变量</h4><div class="pg-src" id="pgSources">' + pgSourcesHTML(d, p) + '</div>' +
     '<h4>添加组件</h4>' +
-    PG_TYPES.map(t => '<button class="pg-add" data-t="' + t.t + '"><i>+</i>' + esc(t.n) + '</button>').join('') +
+    pageTypes.map(t => '<button class="pg-add" data-t="' + t.t + '"><i>+</i>' + esc(t.n) + '</button>').join('') +
     '<div class="pg-help">' + (isHMI
-      ? '<b>组态说明</b><p>左侧把设备和变量加入画面，右侧组件绑定后即可与主站 / PLC / Modbus 从站联动，并可导出独立 HTML。</p>'
-      : '<b>看板说明</b><p>只读监控画面：组件直接绑定画布上的全部数据源，用于展示，不提供导出。需要设备变量管理与组态请用「可视化终端」。</p>') +
+      ? '<b>组态说明</b><p>左侧把设备 / 变量加入画面，右侧组件绑定后即可与主站 / PLC / Broker 联动，并可导出独立 HTML。只读监控演示可在配置抽屉把「应用类型」切成 Web 看板。</p>'
+      : '<b>看板说明</b><p>只读监控画面：只放显示类组件（数值卡 / 仪表盘 / 曲线 / 状态灯 / 柱状图），固定布局不提供导出。需要设备变量管理、写入控制与导出 HTML，请在配置抽屉把「应用类型」切回「可视化终端 · 组态」。</p>') +
     '</div></div>' +
     '<div class="pe-canvas" id="peCanvas"></div><div class="pe-prop" id="peProp"></div></div></div>', 'page-modal');
   const modal = document.getElementById('modal');
@@ -9545,15 +9837,14 @@ function mqttChannelSpec(d, ch) {
   if (!d || d.type !== 'mqttClient') return null;
   const m = (d.cfg && d.cfg.mqtt) || {};
   if (ch === 'ai') {
-    const c = d.state && d.state.ch && d.state.ch[0];
-    let v = c && c.val != null && isFinite(c.val) && c.ok !== false ? Number(c.val) : null;
-    if (v == null && d.state && d.state.val != null && isFinite(d.state.val)) v = Number(d.state.val);
-    const unit = (c && c.unit) || '';
-    const dg = c && c.digits != null ? c.digits : 1;
+    const rd = (typeof mqttAiReading === 'function') ? mqttAiReading(d)
+      : { ok: false, val: null, unit: '', digits: 1, reason: '' };
+    const v = rd.ok ? Number(rd.val) : null;
+    const dg = rd.digits == null ? 1 : rd.digits, unit = rd.unit || '';
     const shown = v == null ? '' : String(Number(Number(v).toFixed(dg)));
     return { ch: 'ai', key: 'pubAi', short: 'AI1', label: 'AI1 模拟量输入', topic: m.topic || '',
       valid: v != null, payload: shown,
-      now: v == null ? '无读数' : Number(v).toFixed(dg) + (unit ? ' ' + unit : '') };
+      now: v == null ? (rd.reason || '无读数') : Number(v).toFixed(dg) + (unit ? ' ' + unit : '') };
   }
   if (ch === 'di') {
     const v = typeof mqttTermDi === 'function' ? mqttTermDi(d) : (Number(d.cfg.di) ? 1 : 0);
@@ -9588,12 +9879,12 @@ function mqttPubChannel(d, ch, silent) {
 /* 设备对外提供的控制主题列表：状态主题读、控制主题写；控制主题连上后自动订阅 */
 function mqttControlTopicDefs(d) {
   if (!d || !d.cfg || !d.cfg.mqtt) return [];
-  if (d.type !== 'mqttClient' && d.type !== 'node') return [];
+  if (d.type !== 'mqttClient') return [];
   if (typeof ensureMqttOutTopics === 'function') ensureMqttOutTopics(d);
   const m = d.cfg.mqtt, list = [];
   if (m.ledCmdTopic) list.push({ k: 'led', label: '板载指示灯', topic: m.ledCmdTopic });
   if (m.do1CmdTopic) list.push({ k: 'do1', label: '继电器输出', topic: m.do1CmdTopic });
-  if (d.type === 'mqttClient' && m.aoCmdTopic) list.push({ k: 'ao1', label: '模拟量输出', topic: m.aoCmdTopic });
+  if (m.aoCmdTopic) list.push({ k: 'ao1', label: '模拟量输出', topic: m.aoCmdTopic });
   return list;
 }
 function mqttAutoControlSubs(d) {
@@ -9643,9 +9934,15 @@ function mqttPublishOutState(d, key, force) {
 function mqttPublishOutStates(d) {
   if (!d || !d.cfg || !d.cfg.mqtt) return;
   if (typeof ensureMqttOutTopics === 'function') ensureMqttOutTopics(d);
-  if (d.type !== 'mqttClient' && d.type !== 'node') return;
+  if (d.type !== 'mqttClient') return;
   for (const o of (DEFS[d.type].outs || [])) mqttPublishOutState(d, o.k, true);
   if (d.type === 'mqttClient') mqttPublishOutState(d, 'ao1', true);
+  /* DI1 是输入端子：连接后把当前输入电平作为 Retain 状态发布一次（之后变化即发） */
+  const m = d.cfg.mqtt || {};
+  if (d.type === 'mqttClient' && m.diTopic && validTopicName(m.diTopic)) {
+    if (mqttPub(d, m.diTopic, String(typeof mqttTermDi === 'function' ? mqttTermDi(d) : 0), m.qos || 0, true, true) &&
+        typeof updatePacketsLive === 'function') updatePacketsLive();
+  }
   if (typeof refreshCardsSoft === 'function') refreshCardsSoft();
 }
 function mqttPublishDiFeedback(d, why) {
@@ -9680,12 +9977,6 @@ function mqttAutoReport(dt) {
       if (typeof updatePacketsLive === 'function') updatePacketsLive();
       continue;
     }
-    /* ESP32 节点：内置传感器值；其它客户端用第一路 AI 通道的工程量 */
-    let v = d.state.val;
-    if (v == null && d.state.ch && d.state.ch[0]) v = d.state.ch[0].val;
-    if (v == null || !isFinite(v)) continue;
-    mqttPub(d, m.topic || ('device/' + d.name + '/value'), String(v), m.qos || 0, false, true);
-    updatePacketsLive();
   }
 }
 
@@ -11570,7 +11861,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.6.6'];
+  const lines = ['@project NE_IOTSIM v1.6.7'];
   for (const d of S.devices) {
     /* OPC / CoAP / BACnet 的节点表在运行态编辑：写工程前同步回 cfg，刷新/导入不丢 */
     if (typeof syncTablesToCfg === 'function') syncTablesToCfg(d);
@@ -11582,7 +11873,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.6.6', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.6.7', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* 规则命中统计是运行态 */
@@ -11599,8 +11890,20 @@ function parseProject(text) {
   if (at >= 0) { try { obj = JSON.parse(text.slice(at + 1)); } catch (e) {} }
   if (!obj) { try { obj = JSON.parse(text); } catch (e) { throw new Error('文件格式无法识别'); } }
   if (!obj.devices || !Array.isArray(obj.devices)) throw new Error('缺少设备段');
-  const known = obj.devices.filter(d => d && d.type && DEFS[d.type]);
-  const unknown = obj.devices.length - known.length;
+  /* 旧工程兼容：原 ESP32 采集节点(node) 并入 MQTT I/O 终端；4 路采集从站(ai4) 并入通道数=4 的模拟量采集从站；Web 看板(dash) 并入可视化终端的只读看板模式 */
+  const mig = obj.devices.map(d => {
+    if (!d) return d;
+    if (d.type === 'node' && typeof convertLegacyNode === 'function') return convertLegacyNode(d);
+    if (d.type === 'ai4') {
+      const x = Object.assign({}, d, { type: 'ai' });
+      x.cfg = Object.assign({ channels: 4, chModes: ['4-20mA', '4-20mA'] }, d.cfg || {});
+      return x;
+    }
+    if (d.type === 'dash' && typeof convertLegacyDash === 'function') return convertLegacyDash(d);
+    return d;
+  });
+  const known = mig.filter(d => d && d.type && DEFS[d.type]);
+  const unknown = mig.length - known.length;
   S.devices = known.map(d => {
     const dev = Object.assign({ id: uid('d'), x: 100, y: 100, cfg: {}, regs: {}, coils: {}, state: {}, history: [] }, d);
     dev.state = {};              /* 运行态一律重置：采样/轮询/断线都从零开始 */
@@ -11679,7 +11982,7 @@ function showHelp() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>使用帮助</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb">' +
     '<div class="kv"><b>三步上手</b><ol>' +
-    '<li>左侧设备库先点<b>分类名</b>展开，再点设备加入画布；搜索框可按名称/型号过滤；再点分类名收起。手机上分类左右排列，展开后横向滑动选择。</li>' +
+    '<li>左侧设备库先点<b>分类名</b>展开，再点设备加入画布，或直接把设备<b>拖拽到画布指定位置</b>（左下角「T 文字」同样支持拖拽定位；文字标签双击编辑、右键删除）；搜索框可按名称/型号过滤；再点分类名收起。手机上分类左右排列，展开后横向滑动选择。</li>' +
     '<li>双击设备打开右侧「配置抽屉」；只有需要发指令的设备（主站 / 协议端 / 平台）才会同时在工作台开控制台页签。</li>' +
     '<li>在控制台输入 <code>help</code> 只列出当前设备支持的命令；<code>poll 1 40001 2</code> 发起轮询。</li>' +
     '<li>切到「报文监视器」看逐字节解析与原始十六进制，切到「数据看板」看实时曲线。</li></ol></div>' +
@@ -11708,15 +12011,15 @@ function showHelp() {
     '<b>可视化终端 / 看板 → 采集设备（主站 / PLC / 网关）→ 从站</b>，两段都通才读得到。' +
     '没接线时数值显示 <code>--</code> 并标注「未连通」，写变量按钮也会置灰；把终端接到交换机、主站接到同一网段后立即恢复。' +
     '这样学生必须先接线再谈数据，不能凭空取值。</p></div>' +
-    '<div class="kv"><b>可视化终端 / Web 看板</b><p>双击打开组态编辑：左侧「设备与变量」列出已建立的变量，点一下加入画面，再给组件绑定。' +
+    '<div class="kv"><b>可视化终端（组态终端 / Web 只读看板）</b><p>Web 看板与可视化终端已合并为一台设备：「应用与展示」只有一个入口，配置抽屉「页面设置 → 应用类型」切换模式。双击打开页面编辑器：左侧「设备与变量」列出已建立的变量，点一下加入画面，再给组件绑定。' +
     '组件有数值卡 / 仪表盘 / 实时曲线 / 状态灯 / <b>柱状图（可多变量对比）</b> / <b>按钮（写变量）</b> / <b>设置值（写变量）</b> / 文字。' +
     '按钮点击即按「写入值」写寄存器或线圈（自动按比例换算），设置值组件运行时可输入。' +
-    '终端可拖动排序、导出独立 HTML；Web 看板是只读固定布局，不可拖动、不提供导出。</p></div>' +
+    '组态终端模式可拖动排序、可放按钮与设置值写入控制、可导出独立 HTML；Web 看板模式是只读固定布局，只有显示组件、不可拖动、不提供导出（旧工程里的 Web 看板自动迁移为这种模式）。</p></div>' +
     '<div class="kv"><b>MQTT 完整闭环</b><p>' +
     '① <b>Broker</b>：可设<b>用户名/密码</b>（CONNECT 时校验，不对返回 CONNACK 0x04）；' +
     '「订阅表 / 主题最近值（实时）」直接看谁订阅了什么、每个主题收到过什么；' +
     '「MQTT 变量表」把点建成变量：订阅变量（只读，状态主题）+ 发布变量（只写，控制主题）成对描述同一物理点，带数据类型 + 单位/比例，供画面绑定；点「从网内 MQTT 终端生成点表」一键成对生成。<br>' +
-    '② <b>MQTT 采集节点（ESP32） / MQTT I/O 终端</b>：配置抽屉里填<b>本机 IP</b>、<b>Broker IP</b> 与 <b>Broker 端口</b>（默认 1883，两者都要对上）、<b>客户端 ID</b>（留空用设备名；重名会把旧连接踢下线）；留空 IP 自动找同网段。' +
+    '② <b>MQTT I/O 终端（原 ESP32 采集节点已并入）</b>：外接端子 AI1±（4–20mA/0–10V 输入，只读）、DI1（开关量输入，只读）、DO1（继电器输出，可读可写）、AO1±（模拟量输出，可读可写）与电源 PWR/GND；AI1 数据源可选外接变送器 / 内置仿真信号（教学）；配置抽屉里填<b>本机 IP</b>、<b>Broker IP</b> 与 <b>Broker 端口</b>（默认 1883，两者都要对上）、<b>客户端 ID</b>（留空用设备名；重名会把旧连接踢下线）；留空 IP 自动找同网段。' +
     '抽屉分组<b>可折叠</b>（点组标题收起 / 展开，折叠时标题右侧显示当前摘要；普通字段两列排布，长说明收进组底「说明」）。<br>' +
     '「<b>连接与状态</b>」组点按钮完成<b>连接 / 正常断开 / 异常掉线</b>；账号 / ClientId / 遗嘱收进「高级」折叠组。<br>' +
     '「<b>发布</b>」组把 AI1 / DI1 / AO1 三路分开：每行是当前值 + 主题输入框 + 「周期」勾选 + 「发布 XX」按钮——想发哪一路就点哪一路（控制台 <code>pub ai|di|ao</code> 等价）；自定义报文收在折叠区。<br>' +
@@ -11724,7 +12027,7 @@ function showHelp() {
     '③ <b>订阅怎么用</b>：在「<b>订阅与接收</b>」组 → 订阅表加主题（连接后自动订阅，支持 + 单层 / # 多层，改表即刻同步），或展开「网内发布主题」点快捷按钮（如 IO-A · AI1 → factory/line1/ai），或在「手动订阅」行填过滤器点订阅 → 让其它设备往该主题发布（另一台终端 / 节点 / 画面按钮 / 规则引擎都可以）→ 卡片第二行「<b>订阅值</b>」直接显示最近收到的值 + 主题名（不选联动也会显示）；展开「收到的主题（最近值，实时）」列出每个主题最近值；' +
     '订阅行选了<b>联动输出</b>（LED / DO1 / AO1）时收到消息额外动作：<code>1</code> / <code>on</code> 闭合、<code>0</code> / <code>off</code> 断开，DO1–COM 接指示灯可直接看到灯亮。两台终端互发：A 点「发布 AI1」，B 订阅 A 的 AI1 主题即可看到数值 —— 没有大屏也能完成实验。<br>' +
     '④ <b>MQTT I/O 终端</b>：四类通道齐全 —— <b>AI1</b> 接 4–20mA / 0–10V 变送器（AI1+/AI1-）；<b>DI1</b> 用卡片/抽屉按钮模拟开关量输入（0/1，变化立即发布）；<b>DO1 + LED</b> 订阅联动开关量输出；<b>AO1</b> 模拟量输出（值显示，0–100% → 4–20mA / 0–10V），订阅表选「模拟量输出 AO1」后按数值设定并回发反馈。AI1 / DI1 / AO1 各有独立发布主题与「发布」按钮，也都作为看板/可视化终端数据源；多台终端默认主题自动按 factory/line1、line2… 分线，避免串数据。终端需 24V 供电才能连接与输出。<br>' +
-    '⑤ <b>Broker MQTT 变量表（点表）</b>：变量分方向 —— <b>订阅变量（读状态主题，只读）</b> / <b>发布变量（写控制主题，只写）</b>，同一物理点成对（如 LED 状态 + LED 控制）：变量名 / <b>数据类型</b>（位 BOOL / 有符号字 INT / 字 WORD / 双字 DINT / 浮点 REAL）/ 状态主题（订阅）/ 控制主题（发布）/ 单位 / 比例 / 小数 / 上下限。点「从网内 MQTT 终端生成点表」成对生成（AI1/DI1/采集值只有订阅；AO1/LED/DO1 订阅+发布）；位/字类型写入前校验（位只能 0/1、字/双字整数范围），超出直接拒绝。<br>' +
+    '⑤ <b>Broker MQTT 变量表（点表）</b>：变量分方向 —— <b>订阅变量（读状态主题，只读）</b> / <b>发布变量（写控制主题，只写）</b>，同一物理点成对（如 LED 状态 + LED 控制、DO1 状态 + DO1 控制、AO1 输出 + AO1 控制）：变量名 / <b>数据类型</b>（位 BOOL / 有符号字 INT / 字 WORD / 双字 DINT / 浮点 REAL）/ 状态主题（订阅）/ 控制主题（发布）/ 单位 / 比例 / 小数 / 上下限。点「从网内 MQTT 终端生成点表」成对生成（AI1/DI1 只有订阅；AO1/LED/DO1 订阅+发布；每台 MQTT I/O 终端共 8 条：AI1 状态、DI1 状态、AO1 输出/控制、DO1 状态/控制、LED 状态/控制）；位/字类型写入前校验（位只能 0/1、字/双字整数范围），超出直接拒绝。<br>' +
     '⑥ <b>大屏（可视化终端）</b>：先加设备连接（只加 Broker 就只列 Broker 变量，终端裸主题不出现），变量加入画面：数值卡 / 仪表盘 / 曲线 / 状态灯只列<b>订阅变量</b>（读状态主题）；按钮 / 设置值只列<b>发布变量</b>，「写入到」选 <b>MQTT 发布变量（发布控制主题）</b>（绑定发布变量时自动选中），只发控制命令；设备执行后回发状态主题，状态卡随之变化。想直接发任意主题仍可选「MQTT 自定义主题（高级）」。<br>' +
     '报文监视器里 MQTT 帧带 IP:端口（客户端临时源端口 ↔ Broker 1883）；QoS1/2 的确认（PUBACK / PUBREC / PUBREL / PUBCOMP）在发布端↔Broker 与 Broker↔订阅端两侧都有；' +
     'Clean Session 下断开后 Broker 会移除该客户端订阅，不再向离线客户端转发。</p></div>' +
@@ -11788,8 +12091,8 @@ function showHelp() {
     'LoRa：节点 <code>join</code> 入网、<code>uplink 26.5</code> 上报，<code>set sf 7</code> / <code>set period 5000</code> 调占空比，服务器 <code>show devices</code>。' +
     '网关：<code>map add 1 40001 factory/temp 0.1 0 2000</code>，RTU 与 MQTT 帧并列显示。' +
     '报文注入：工作台点「手工注入」，或控制台 <code>inject rtu 01 03 00 00 00 02 C4 0A</code>。</p></div>' +
-    '<div class="kv"><b>可视化页面</b><p>双击「Web 看板」或「可视化终端」打开页面编辑器：添加数值卡 / 仪表盘 / 曲线 / 柱状图 / 状态灯，绑定数据源后保存；' +
-    '点「预览」全屏查看，点「导出 HTML」得到可离线双击打开的独立页面。</p></div>' +
+    '<div class="kv"><b>可视化页面</b><p>双击「可视化终端」打开页面编辑器（抽屉「页面设置 → 应用类型」可切组态终端 / Web 只读看板模式）：添加数值卡 / 仪表盘 / 曲线 / 柱状图 / 状态灯，绑定数据源后保存；' +
+    '点「预览」全屏查看；组态终端模式可点「导出 HTML」得到可离线双击打开的独立页面。</p></div>' +
     '<div class="kv"><b>仿真时钟与工作台</b><p>顶栏「▶ 运行 / ⏸ 暂停」和 1x / 2x / 5x 倍速控制时间。「工作台 ⌃」是收起状态，点它展开；展开后变「工作台 ⌄」，点它收起。</p></div>' +
     '<div class="kv"><b>故障注入</b><p>在主站控制台输入 <code>set baud 19200</code>（从站仍是 9600），或 <code>crc bad on</code>，然后看报文监视器里的错误帧。</p></div>' +
     '<div class="kv"><b>手机 / 平板</b><p>拖卡片＝移动；拖空白＝平移；双指捏合或右下角按钮＝缩放；连点两下设备＝打开控制台（看板为页面编辑器）；长按/右键＝删除。</p></div>' +
@@ -11800,7 +12103,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.6 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.7 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；25 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -11959,7 +12262,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.6.6</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.6.7</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +

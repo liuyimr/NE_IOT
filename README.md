@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://liuyimr.github.io/NE_IOT/"><img src="https://img.shields.io/badge/在线演示-GitHub%20Pages-2f81f7?style=flat-square" alt="Live Demo"></a>
-  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.6-green?style=flat-square" alt="Version"></a>
+  <a href="https://github.com/liuyimr/NE_IOT/releases"><img src="https://img.shields.io/badge/版本-v1.6.7-green?style=flat-square" alt="Version"></a>
   <img src="https://img.shields.io/badge/单文件-离线可用-orange?style=flat-square" alt="Single File">
   <img src="https://img.shields.io/badge/协议-10%20种-blueviolet?style=flat-square" alt="Protocols">
   <img src="https://img.shields.io/badge/实验-25%20个-blue?style=flat-square" alt="Labs">
@@ -41,7 +41,7 @@
 | **报文监视器** | 逐字节解析，按协议 / 按当前设备过滤，主从站收发一目了然 |
 | **25 个实训实验** | 从接线到排错，含预置故障：断线、波特率不匹配、Topic 写错、占空比超限 |
 | **故障注入与手工报文注入** | `crc bad on` / `fault break` / `drop`，或直接构造十六进制帧看解析变化 |
-| **可视化页面编辑器** | 数值卡 / 仪表 / 曲线 / 状态灯，绑定任意数据系列，一键导出独立 HTML 看板 |
+| **可视化页面编辑器** | 数值卡 / 仪表 / 曲线 / 状态灯 / 柱状图，组态终端模式可放按钮 / 设置值与导出独立 HTML；只读 Web 看板模式固定布局、仅显示组件 |
 | **非模态配置抽屉** | 双击设备或点 ⚙ 打开，桌面右侧 / 手机半屏；**分组可折叠**（点组标题收起/展开）、字段**两列排布**、长说明收进组底「说明」；MQTT 终端按「连接与状态 / 高级 / 发布 / 订阅与接收 / I/O 与输出」分组，常用操作首屏可见 |
 | **连线三点交互** | 悬停看两端设备端口，单击选中，拖动改接，右键 / × / Del 删除 |
 | **手机 / 平板可用** | 横向设备库、手势缩放、响应式工作台，课堂上用手机也能演示 |
@@ -89,7 +89,7 @@
 | 协议 | 仿真内容 |
 |---|---|
 | **Modbus RTU / TCP** | 完整帧结构、CRC16、MBAP 头、多从站轮询、01/03/05/06 功能码 |
-| **MQTT 3.1.1** | CONNECT（Clean Session / Will / 用户名密码 / 遗嘱标志位与载荷）、CONNACK、PUBLISH（变长剩余长度）、SUBSCRIBE、QoS 0/1/2 握手（发布端与订阅端两侧 ACK）、Retain（空载荷清除）、LWT、通配符、Clean Session、ClientId 冲突踢旧连接、断链检测；**状态与控制分离**：终端/节点发布 `.../state`（Retain）并自动订阅 `.../set`，执行后回发状态主题；**Broker MQTT 变量表**：分「订阅变量（读状态主题）」与「发布变量（写控制主题）」两类（LED/DO1/AO1 成对生成，AI1/DI1/采集值只有订阅），每条带数据类型（位 BOOL / 有符号字 INT / 字 WORD / 双字 DINT / 浮点 REAL）、比例/量程，**一键从网内终端成对生成点表**，旧工程单行「读写」变量自动拆分迁移；大屏数据源只列已添加设备的变量（MQTT 经 Broker 点表），数值卡/曲线只绑订阅变量、按钮/设置值只绑发布变量（带类型校验），设备执行后状态回写；「发布」组按通道发 AI1/DI1/AO1、订阅值卡片直接显示、网内发布主题快捷订阅；多台终端默认主题自动分线（line1 / line2…） |
+| **MQTT 3.1.1** | CONNECT（Clean Session / Will / 用户名密码 / 遗嘱标志位与载荷）、CONNACK、PUBLISH（变长剩余长度）、SUBSCRIBE、QoS 0/1/2 握手（发布端与订阅端两侧 ACK）、Retain（空载荷清除）、LWT、通配符、Clean Session、ClientId 冲突踢旧连接、断链检测；**状态与控制分离**：终端/节点发布 `.../state`（Retain）并自动订阅 `.../set`，执行后回发状态主题；**Broker MQTT 变量表**：分「订阅变量（读状态主题）」与「发布变量（写控制主题）」两类（LED/DO1/AO1 成对生成，AI1/DI1/采集值只有订阅），每条带数据类型（位 BOOL / 有符号字 INT / 字 WORD / 双字 DINT / 浮点 REAL）、比例/量程，**一键从网内终端成对生成点表**，旧工程单行「读写」变量自动拆分迁移；大屏数据源只列已添加设备的变量（MQTT 经 Broker 点表），数值卡/曲线只绑订阅变量、按钮/设置值只绑发布变量（带类型校验），设备执行后状态回写；「发布」组按通道发 AI1/DI1/AO1、订阅值卡片直接显示、网内发布主题快捷订阅；多台终端默认主题自动分线（line1 / line2…）；**MQTT I/O 终端（含原 ESP32 采集节点）**：AI1± / DI1 / DO1 / AO1± 外接端子 + PWR/GND 电源端子，DO1（开关量）与 AO1（数值量）为可读可写点（状态主题 + 控制主题），DI1 / AI1 输入只读；AI1 数据源可选「外接变送器 / 内置仿真信号」；模拟量采集从站通道数 2/4 可配；设备库设备与画布左下「T 文字」均支持拖拽到画布指定位置 |
 | **OPC UA**（简化） | 地址空间变量节点、Browse / Read / Subscribe / Write；客户端抽屉按钮操作；服务器节点表可增删改（类型下拉 / 小数位 / 寄存器绑定）并随工程保存 |
 | **LoRaWAN**（简化） | 入网、Class A 上行、SF/BW、FCnt、RSSI/SNR、占空比 |
 | **NB-IoT**（简化） | RSRP/SINR、速率/时延、PSM 深睡与唤醒 |
@@ -103,7 +103,7 @@
 
 ## 设备与实验
 
-**39 种设备类型**：传感器/变送器、继电器、AO 模块、开关量采集/输出模块、手动开关、指示灯、**串口服务器（RS485↔以太网）**、Modbus 主站/PLC、边缘网关、交换机（8 口）、MQTT Broker、规则引擎、OPC UA 服务器/客户端、LoRa 节点/网关/服务器、NB-IoT 节点/基站、CoAP 服务器/节点、BACnet 设备/客户端、Web 看板、可视化终端……
+**36 种设备类型**（原「MQTT 采集节点（ESP32）」已并入 **MQTT I/O 终端**，原「4 路采集从站」已并入 **模拟量采集从站** 的 4 路配置，原「Web 看板」已并入 **可视化终端** 的只读看板模式）：传感器/变送器、继电器、AO 模块、开关量采集/输出模块、手动开关、指示灯、**串口服务器（RS485↔以太网）**、Modbus 主站/PLC、边缘网关、交换机（8 口）、MQTT Broker、规则引擎、OPC UA 服务器/客户端、LoRa 节点/网关/服务器、NB-IoT 节点/基站、CoAP 服务器/节点、BACnet 设备/客户端、可视化终端（组态终端 / 只读 Web 看板两种模式）……
 设备库按**链路角色**分 7 类：传感器与仪表、I/O 与执行、采集与主控、网络与网关、协议终端、平台与服务、应用与展示。
 
 **25 个实验**，分组覆盖：标准信号接入、Modbus 串口、工业以太网、执行输出、MQTT 平台、排错实训、OPC UA、LPWAN 与网关、报文注入、Web 与楼宇协议。
