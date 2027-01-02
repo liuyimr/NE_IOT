@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   NE_IOTSIM —— 新易物联网沙盘（单文件离线版）
-  版本：v1.6.7 (设备合并去重 · ESP32 节点/Web 看板并入 · 拖拽落点 · 端子短标签 · 交换机单行)
+  版本：v1.6.8 (平台点接入大屏 · 主站轮询缓存 · OPC/LoRa/NB/CoAP/BACnet 闭环 · 文档重写)
   Copyright (c) 2026 新易科技工作室 NewE
   作者：Liuyi  <yimr@sohu.com>
   协议：MIT License
@@ -2628,12 +2628,13 @@ const DEFS = {
   opcServer: {
     name: 'OPC UA 服务器', kind: 'platform', icon: 'ic-opc', model: '地址空间 / Browse / Read / Subscribe',
     ports: [{ n: 'ETH', t: 'eth' }], role: 'opcserver',
-    cfg: { nodes: [
-      { id: 'ns=1;i=1', name: 'Temperature', type: 'Double', val: 26.5, unit: '℃', digits: 1, reg: 40001 },
-      { id: 'ns=1;i=2', name: 'Humidity', type: 'Double', val: 52, unit: '%', digits: 0, reg: 40002 },
-      { id: 'ns=1;i=3', name: 'Setpoint', type: 'Double', val: 30, unit: '℃', digits: 1, reg: null }
+    cfg: { ip: '192.168.1.40', port: 4840, nodes: [
+      { id: 'ns=1;i=1', name: 'Temperature', type: 'Double', val: 26.5, unit: '℃', digits: 1, reg: 40001, ro: 1, srcVar: '' },
+      { id: 'ns=1;i=2', name: 'Humidity', type: 'Double', val: 52, unit: '%', digits: 0, reg: 40002, ro: 1, srcVar: '' },
+      { id: 'ns=1;i=3', name: 'Setpoint', type: 'Double', val: 30, unit: '℃', digits: 1, reg: null, ro: 0, srcVar: '' }
     ] },
-    regs: { 40001: 265, 40002: 52 }, note: '双击 show nodes 浏览地址空间；变量可绑定寄存器实时变化'
+    regs: { 40001: 265, 40002: 52 },
+    note: '地址空间节点可绑定本机寄存器或主站 / PLC 变量；AccessLevel 区分只读 / 读写；大屏可把节点当平台数据点读取和写入'
   },
   opcClient: {
     name: 'OPC UA 客户端', kind: 'master', icon: 'ic-opcuaclient', model: '浏览 / 读取 / 订阅节点',
@@ -2654,19 +2655,20 @@ const DEFS = {
   },
   loraServer: {
     name: 'LoRaWAN 服务器', kind: 'platform', icon: 'ic-server', model: '入网 / 帧计数 / 数据汇聚',
-    ports: [{ n: 'ETH', t: 'eth' }], role: 'loraserver', cfg: {}, regs: {},
-    note: '双击 show devices 查看已入网节点、帧计数和最近 RSSI / SNR'
+    ports: [{ n: 'ETH', t: 'eth' }], role: 'loraserver', cfg: { ip: '192.168.1.45' }, regs: {},
+    note: '双击 show devices 查看已入网节点、帧计数和最近 RSSI / SNR；节点的上行值作为平台数据点供可视化终端读取'
   },
   /* ---- M4：CoAP / BACnet / NB-IoT（简化模型） ---- */
   coapServer: {
     name: 'CoAP 服务器', kind: 'platform', icon: 'ic-coap', model: 'UDP / REST 资源 · Observe',
     ports: [{ n: 'ETH', t: 'eth' }], role: 'coapserver',
-    cfg: { resources: [
-      { path: '/s/temp', val: 26.5, unit: '℃', digits: 1, method: 'GET', reg: 40001 },
-      { path: '/s/light', val: 8600, unit: 'lx', digits: 0, method: 'GET', reg: null },
-      { path: '/a/relay', val: 0, unit: '', digits: 0, method: 'POST', reg: null }
+    cfg: { ip: '192.168.1.46', port: 5683, resources: [
+      { path: '/s/temp', val: 26.5, unit: '℃', digits: 1, method: 'GET', reg: 40001, srcVar: '' },
+      { path: '/s/light', val: 8600, unit: 'lx', digits: 0, method: 'GET', reg: null, srcVar: '' },
+      { path: '/a/relay', val: 0, unit: '', digits: 0, method: 'POST', reg: null, srcVar: '' }
     ] },
-    regs: { 40001: 265 }, note: '双击 show resources 看资源表；GET 读资源，POST 写资源'
+    regs: { 40001: 265 },
+    note: '资源可绑定本机寄存器或主站 / PLC 变量；GET 资源只读、POST 资源可写；可视化终端把资源当平台数据点'
   },
   coapNode: {
     name: 'CoAP 采集节点', kind: 'sensor', icon: 'ic-coapnode', model: 'UDP / CoAP · GET / POST / Observe',
@@ -2678,12 +2680,13 @@ const DEFS = {
   bacnetDev: {
     name: 'BACnet/IP 设备', kind: 'platform', icon: 'ic-bacnet', model: '楼宇自动化 · 对象属性模型',
     ports: [{ n: 'ETH', t: 'eth' }], role: 'bacnetdev',
-    cfg: { objects: [
-      { id: 'AI:1', name: 'Room-Temp', type: 'AI', val: 26.5, unit: '℃', ro: true, reg: 40001 },
-      { id: 'AI:2', name: 'CO2', type: 'AI', val: 720, unit: 'ppm', ro: true, reg: null },
-      { id: 'AV:1', name: 'Setpoint', type: 'AV', val: 24, unit: '℃', ro: false, reg: null }
+    cfg: { ip: '192.168.1.47', port: 47808, objects: [
+      { id: 'AI:1', name: 'Room-Temp', type: 'AI', val: 26.5, unit: '℃', ro: true, reg: 40001, srcVar: '' },
+      { id: 'AI:2', name: 'CO2', type: 'AI', val: 720, unit: 'ppm', ro: true, reg: null, srcVar: '' },
+      { id: 'AV:1', name: 'Setpoint', type: 'AV', val: 24, unit: '℃', ro: false, reg: null, srcVar: '' }
     ] },
-    regs: { 40001: 265 }, note: '双击 show objects 浏览对象；客户端 ReadProperty 只读，WriteProperty 写可变属性'
+    regs: { 40001: 265 },
+    note: '对象可绑定本机寄存器或主站 / PLC 变量；AI/BI 只读、AV/BV 可写；可视化终端把对象当平台数据点'
   },
   bacnetClient: {
     name: 'BACnet 客户端', kind: 'master', icon: 'ic-bacnetclient', model: '浏览对象 / 读属性 / 写属性',
@@ -2700,7 +2703,14 @@ const DEFS = {
   nbiotBS: {
     name: 'NB-IoT 基站', kind: 'network', icon: 'ic-nbbs', model: 'NB ↔ Ethernet · 链路属性建模',
     ports: [{ n: 'NB', t: 'nb' }, { n: 'ETH', t: 'eth' }], role: 'nbiotbs',
-    cfg: { band: 8 }, regs: {}, note: '简化基站：不做空口协议，只建模速率/时延/功耗与信号质量'
+    cfg: { band: 8, ip: '192.168.1.48' }, regs: {},
+    note: '简化基站：不做空口协议，只建模速率/时延/功耗与信号质量；上行数据经以太网送到 NB-IoT 物联网平台'
+  },
+  nbiotPlatform: {
+    name: 'NB-IoT 物联网平台', short: 'NB-IoT平台', kind: 'platform', icon: 'ic-server', model: '终端管理 / 数据汇聚 / 北向应用',
+    ports: [{ n: 'ETH', t: 'eth' }], role: 'nbiotplatform',
+    cfg: { ip: '192.168.1.49' }, regs: {},
+    note: '平台侧：基站通过以太网把附着 / 上行数据送到平台；可视化终端通过平台读取终端数据（大屏不直连基站）'
   }
 };
 
@@ -2788,7 +2798,7 @@ const PALETTE = [
   { g: '采集与主控', items: ['ai', 'master', 'plc'] },
   { g: '网络与网关', items: ['switch', 'serialSrv', 'tcpServer', 'gateway', 'loraGw', 'nbiotBS'] },
   { g: '协议终端', items: ['mqttClient', 'opcClient', 'bacnetClient', 'coapNode', 'loraNode', 'nbiotNode'] },
-  { g: '平台与服务', items: ['broker', 'rule', 'opcServer', 'loraServer', 'coapServer', 'bacnetDev'] },
+  { g: '平台与服务', items: ['broker', 'rule', 'opcServer', 'loraServer', 'coapServer', 'nbiotPlatform', 'bacnetDev'] },
   { g: '应用与展示', items: ['hmi'] }
 ];
 
@@ -2862,7 +2872,7 @@ function syncTablesToCfg(d) {
     d.cfg.resources = d.state.res.map(r => { const o = Object.assign({}, r); delete o.hist; return o; });
   }
   if (Array.isArray(d.state.objs)) {
-    d.cfg.objects = d.state.objs.map(o => Object.assign({}, o));
+    d.cfg.objects = d.state.objs.map(o => { const x = Object.assign({}, o); delete x.hist; return x; });
   }
 }
 function addDevice(type, x, y, opt) {
@@ -3482,6 +3492,13 @@ function answer(master, medium, fr, job, reqPkt) {
     }
     resp = rtuResp(fr.slave, fr.func, vals);
     syncSlaveStateVal(target, fr.func === 3 ? 40001 + Number(fr.start || 0) : null, vals.length ? vals[0] : null);
+    if (fr.func === 3 && master && master.state) {
+      const cache = master.state.tagCache = master.state.tagCache || {};
+      const ev = (job && job.every) || 1000;
+      for (let i = 0; i < vals.length; i++) {
+        cache[target.id + ':' + (40001 + Number(fr.start || 0) + i)] = { raw: vals[i], t: S.sim.t, every: ev };
+      }
+    }
     /* 读到 0 且该通道信号异常时，把原因写进报文，避免误以为是通信问题 */
     if (fr.func === 3) {
       const badCh = (target.state.ch || []).findIndex((c, i) =>
@@ -3495,6 +3512,10 @@ function answer(master, medium, fr, job, reqPkt) {
     target.regs[fr.reg + 40001] = fr.val & 0xFFFF;
     resp = writeResp(fr.slave, fr.pdu);
     syncSlaveStateVal(target, fr.reg + 40001, fr.val);
+    if (master && master.state) {
+      const cache = master.state.tagCache = master.state.tagCache || {};
+      cache[target.id + ':' + (fr.reg + 40001)] = { raw: fr.val & 0xFFFF, t: S.sim.t, every: (job && job.every) || 1000 };
+    }
   } else if (fr.func === 5) {
     target.coils[fr.coil + 1] = fr.val ? 1 : 0;
     resp = writeResp(fr.slave, fr.pdu);
@@ -4063,6 +4084,138 @@ function mqttGenerateBrokerVars(b) {
   b.cfg.vars = (b.cfg.vars || []).filter(v => v && !v.auto).concat(auto);
   return auto;
 }
+/* ---------------- 平台数据点：OPC UA 地址空间 / LoRaWAN 服务器 / NB-IoT 平台 / CoAP 资源 / BACnet 对象 ----------------
+   平台层汇聚现场数据，大屏（可视化终端 / Web 看板）通过「设备连接」选平台设备，把平台点当数据源（读状态 / 写控制）；
+   现场裸设备（传感器、终端）仍不直接进大屏。 */
+function platVarChoices() {
+  const out = [['', '— 不绑定（用本机 / 初值）—']];
+  for (const d of S.devices) {
+    if (!d || !d.cfg || !Array.isArray(d.cfg.vars) || !d.cfg.vars.length) continue;
+    if (DEFS[d.type].role === 'broker' || d.type === 'mqttClient') continue;
+    d.cfg.vars.forEach(v => out.push([d.id + ':var' + varUid(v), d.name + ' · ' + (v.name || 'V')]));
+  }
+  return out;
+}
+/* 平台点绑定到主站 / PLC 变量：返回 { ok, val, dev, v, err } */
+function platBoundRead(owner, p) {
+  if (!p || !p.srcVar) return null;
+  const str = String(p.srcVar), k = str.lastIndexOf(':var');
+  if (k < 0) return { ok: false, val: null, err: '绑定的变量格式无效' };
+  const md = byId(str.slice(0, k)), uid = str.slice(k + 4);
+  if (!md) return { ok: false, val: null, err: '绑定的变量来源设备已删除' };
+  const v = (md.cfg && md.cfg.vars || []).find(x => varUid(x) === uid);
+  if (!v) return { ok: false, val: null, err: '绑定的变量已被删除' };
+  const r = readVar(md, v);
+  return { ok: r.has, val: r.has ? r.val : null, err: r.has ? '' : (r.err || '绑定变量暂无读数'), dev: md, v };
+}
+function platWriteVarRef(srcVar, value) {
+  const str = String(srcVar || ''), k = str.lastIndexOf(':var');
+  if (k < 0) return { ok: false, err: '绑定的变量格式无效' };
+  const md = byId(str.slice(0, k)), uid = str.slice(k + 4);
+  if (!md) return { ok: false, err: '绑定的变量来源设备已删除' };
+  const v = (md.cfg && md.cfg.vars || []).find(x => varUid(x) === uid);
+  if (!v) return { ok: false, err: '绑定的变量已被删除' };
+  const res = resolveVarSource(md, v);
+  if (res.err) return { ok: false, err: res.err };
+  const raw = engToRaw(value, v);
+  if (!Number.isFinite(raw)) return { ok: false, err: '写入值无效' };
+  if (!res.dev.regs) res.dev.regs = {};
+  res.dev.regs[String(Number(v.reg) || 40001)] = raw;
+  if (typeof syncSlaveStateVal === 'function') syncSlaveStateVal(res.dev, String(Number(v.reg) || 40001), raw);
+  return { ok: true };
+}
+function platSpan(val, unit) {
+  const a = (val != null && isFinite(Number(val))) ? Math.abs(Number(val)) : 0;
+  return { min: 0, max: a > 100 ? Math.ceil(a * 1.5) : 100 };
+}
+function platformSeriesFor(d, consumer) {
+  const out = [];
+  if (!d || !d.cfg) return out;
+  const netOk = (typeof canReach === 'function') ? canReach(consumer, d) : true;
+  const mk = (o) => {
+    const val = (o.val != null && o.val !== '' && isFinite(Number(o.val))) ? Number(o.val) : null;
+    const sp = o.span || platSpan(val, o.unit);
+    return {
+      id: o.id, devId: d.id, name: o.name, unit: o.unit || '',
+      min: sp.min, max: sp.max, digits: o.digits == null ? 1 : Number(o.digits),
+      val, hist: o.hist || [], mode: o.mode || '', status: val != null,
+      srcDev: d, owner: d,
+      platPoint: true, pointKind: o.kind, pointKey: o.key, pointDef: o.def,
+      writable: !!o.writable, readable: true, netOk, reachable: netOk,
+      err: (val == null ? (o.err || '暂无数据（等待平台收到数据）') : '')
+    };
+  };
+  if (d.type === 'opcServer' && typeof opcNodes === 'function') {
+    opcNodes(d).forEach(n => {
+      if (!n || !n.id) return;
+      const v = (typeof opcNodeValue === 'function') ? opcNodeValue(d, n) : n.val;
+      out.push(mk({
+        id: d.id + ':opc:' + n.id, kind: 'opc', key: n.id, def: n,
+        name: d.name + ' · ' + (n.name || n.id), unit: n.unit || '',
+        digits: n.digits == null ? 1 : Number(n.digits), val: v, hist: n.hist || [],
+        writable: !n.ro,
+        mode: 'OPC UA 节点 ' + n.id + ' · ' + (n.type || 'Double') + (n.ro ? ' · 只读' : ' · 读写')
+      }));
+    });
+  } else if (d.type === 'loraServer') {
+    const devs = (d.state && d.state.devs) || {};
+    Object.keys(devs).forEach(nid => {
+      const rec = devs[nid]; if (!rec) return;
+      const nd = S.devices.find(x => x.id === nid);
+      const sen = (nd && nd.cfg && nd.cfg.sensor) || {};
+      const sp = (isFinite(Number(sen.min)) && isFinite(Number(sen.max)) && Number(sen.max) > Number(sen.min))
+        ? { min: Number(sen.min), max: Number(sen.max) } : null;
+      out.push(mk({
+        id: d.id + ':lora:' + nid, kind: 'lora', key: nid, def: rec,
+        name: d.name + ' · ' + (rec.name || nid) + ' 上行', unit: sen.unit || '',
+        digits: sen.digits == null ? 1 : Number(sen.digits), val: rec.val, hist: rec.hist || [],
+        writable: false, span: sp,
+        mode: 'LoRaWAN 上行 · DevAddr ' + (rec.addr || '—') + (rec.rssi != null ? ' · RSSI ' + rec.rssi + 'dBm' : '')
+      }));
+    });
+  } else if (d.type === 'nbiotPlatform') {
+    const ues = (d.state && d.state.ues) || {};
+    Object.keys(ues).forEach(nid => {
+      const rec = ues[nid]; if (!rec) return;
+      const nd = S.devices.find(x => x.id === nid);
+      const sen = (nd && nd.cfg && nd.cfg.sensor) || {};
+      const sp = (isFinite(Number(sen.min)) && isFinite(Number(sen.max)) && Number(sen.max) > Number(sen.min))
+        ? { min: Number(sen.min), max: Number(sen.max) } : null;
+      out.push(mk({
+        id: d.id + ':nbiot:' + nid, kind: 'nbiot', key: nid, def: rec,
+        name: d.name + ' · ' + (rec.name || nid) + ' 上行', unit: sen.unit || '',
+        digits: sen.digits == null ? 1 : Number(sen.digits), val: rec.val, hist: rec.hist || [],
+        writable: false, span: sp,
+        mode: 'NB-IoT 上行 · ' + (rec.ip || '—') + (rec.rsrp != null ? ' · RSRP ' + rec.rsrp + 'dBm' : '')
+      }));
+    });
+  } else if (d.type === 'coapServer' && typeof coapResources === 'function') {
+    coapResources(d).forEach(r => {
+      if (!r || !r.path) return;
+      const v = (typeof coapResValue === 'function') ? coapResValue(d, r) : r.val;
+      const pt = String(r.method || 'GET').toUpperCase() === 'POST';
+      out.push(mk({
+        id: d.id + ':coap:' + r.path, kind: 'coap', key: r.path, def: r,
+        name: d.name + ' · ' + r.path, unit: r.unit || '',
+        digits: r.digits == null ? 0 : Number(r.digits), val: v, hist: r.hist || [],
+        writable: pt,
+        mode: 'CoAP 资源 ' + String(r.method || 'GET') + ' ' + r.path + (pt ? ' · 可写' : ' · 只读')
+      }));
+    });
+  } else if (d.type === 'bacnetDev' && typeof bacObjects === 'function') {
+    bacObjects(d).forEach(o => {
+      if (!o || !o.id) return;
+      const v = (typeof bacValue === 'function') ? bacValue(d, o) : o.val;
+      out.push(mk({
+        id: d.id + ':bac:' + o.id, kind: 'bacnet', key: o.id, def: o,
+        name: d.name + ' · ' + (o.name || o.id), unit: o.unit || '', digits: 1,
+        val: v, hist: o.hist || [], writable: !o.ro,
+        mode: 'BACnet ' + o.id + ' · ' + (o.name || '') + ' · ' + (o.ro ? '只读' : '可写')
+      }));
+    });
+  }
+  return out;
+}
 function seriesList(consumer) {
   const out = typeof topicSeries === 'function' ? topicSeries(consumer) : [];
   for (const d of S.devices) {
@@ -4181,6 +4334,8 @@ function seriesList(consumer) {
         }
       });
     }
+    /* 平台点：OPC UA 地址空间 / LoRaWAN 服务器 / NB-IoT 平台 / CoAP 资源 / BACnet 对象 */
+    platformSeriesFor(d, consumer).forEach(x => out.push(x));
     /* 主站 / PLC 变量表：变量名 → 某从站寄存器，供看板与可视化终端绑定。
        这里只读；历史由 sampleVars() 在仿真时钟里按变量周期采样，避免每帧重复压点。
        Broker 的 vars 是"主题变量"（上面单独处理），不走从站寄存器这条路径。 */
@@ -4323,9 +4478,101 @@ function readVar(owner, v) {
   if (r.via && !powered(r.via)) {
     return { has: false, val: null, err: r.via.name + ' 未供电（转发中断）', key, raw: null, dev: r.dev };
   }
+  /* 主站变量 = 采集点（tag）：值来自主站轮询缓存（主站按「轮询周期」发 03 读帧，成功后写入缓存），
+     不是每次画面刷新都直接读从站内存 —— 真实组态软件里 HMI 读的也是采集层的实时库。
+     还没轮询到 / 轮询停了 → 无数据（Bad），画面显示 —，不会凭空出现"活数据"。 */
+  if (owner && owner.type === 'master' && owner.cfg) {
+    const c = owner.state && owner.state.tagCache && owner.state.tagCache[r.dev.id + ':' + key];
+    if (!c) {
+      return { has: false, val: null, err: '主站还没轮询到寄存器 ' + key + '（变量周期到后主站会发 03 读帧）', key, raw: null, dev: r.dev };
+    }
+    const age = S.sim.t - c.t;
+    const limit = Math.max(2500, (Number(c.every) || 1000) * 3);
+    if (age > limit) {
+      return { has: false, val: null, stale: true, dev: r.dev, via: r.via, key, raw: null,
+        err: '主站轮询失败或已停止：寄存器 ' + key + ' 的数据过期 ' + Math.round(age / 1000) + ' s' };
+    }
+    const raw = c.raw;
+    const has = raw != null && Number.isFinite(Number(raw));
+    return { has, val: has ? linearEng(raw, v) : null, raw: has ? Number(raw) : null,
+      dev: r.dev, via: r.via, key, cached: true };
+  }
   const raw = (r.dev.regs || {})[key];
   const has = raw != null && Number.isFinite(Number(raw));
   return { has, val: has ? linearEng(raw, v) : null, raw: has ? Number(raw) : null, dev: r.dev, via: r.via, key };
+}
+/* 主站变量的轮询规格：按变量表里的从站 / 寄存器 / 通路生成 03 读帧任务（和 poll 命令等价） */
+function masterTagPollSpec(master, v) {
+  const abs = Number(v.reg);
+  if (!isFinite(abs) || abs < 40001 || abs !== Math.round(abs)) return { err: '寄存器要从 40001 起的整数（保持寄存器）' };
+  if (!master || !master.cfg) return { err: '主站不存在' };
+  const rs = resolveVarSource(master, v);
+  if (rs.err || !rs.dev) return { err: rs.err || '找不到从站' };
+  const dev = rs.dev;
+  if (!dev.cfg || !isFinite(Number(dev.cfg.addr))) return { err: dev.name + ' 没有从站地址，不能轮询' };
+  let medium = 'rtu', route = '';
+  if (rs.via) { medium = 'tcp'; route = rs.via.id; }
+  else if (v.route === 'local') { medium = 'rtu'; route = 'local'; }
+  else if (v.route && v.route !== 'auto') { medium = 'tcp'; route = v.route; }
+  else if (!segment(master, 'A', 'rs485').includes(dev)) medium = 'tcp';
+  const job = { slave: Number(dev.cfg.addr) || 1, start: Math.round(abs - 40001), qty: 1, func: 3,
+    via: medium === 'tcp' ? 'tcp' : 'rtu' };
+  if (route) job.route = route; else if (medium === 'tcp') job.targetDevId = dev.id;
+  return { job, medium };
+}
+/* 每个仿真步：主站按变量表里每个变量的「轮询周期」发 Modbus 读请求（真实主站/采集网关的扫描） */
+function autoPollMasterVars() {
+  for (const d of S.devices) {
+    if (DEFS[d.type].role !== 'master') continue;
+    const vars = (d.cfg && d.cfg.vars) || [];
+    if (!vars.length) continue;
+    d.state.varPoll = d.state.varPoll || {};
+    for (const v of vars) {
+      if (!v) continue;
+      const uid = varUid(v);
+      const every = Math.max(200, Number(v.every) || 1000);
+      const st = d.state.varPoll[uid] || (d.state.varPoll[uid] = { last: -1e9 });
+      if (S.sim.t - st.last < every) continue;
+      st.last = S.sim.t;
+      const spec = masterTagPollSpec(d, v);
+      if (spec.err) { st.err = spec.err; continue; }
+      st.err = '';
+      issue(d, Object.assign({}, spec.job, { every }), spec.medium === 'tcp' ? 'tcp' : 'rtu');
+    }
+  }
+}
+/* 平台点采样：OPC 节点 / CoAP 资源 / BACnet 对象的曲线历史（LoRa / NB 由协议上行自带 hist） */
+function samplePlatformPoints() {
+  for (const d of S.devices) {
+    if (d.type === 'opcServer' && typeof opcNodes === 'function') {
+      opcNodes(d).forEach(n => {
+        if (!n || S.sim.t - (n.lastSample || 0) < 1000) return;
+        const v = opcNodeValue(d, n);
+        if (v == null || !isFinite(Number(v))) return;
+        n.lastSample = S.sim.t; n.hist = n.hist || [];
+        n.hist.push({ t: S.sim.t, v: Number(v) });
+        if (n.hist.length > MAX_SAMPLES) n.hist.shift();
+      });
+    } else if (d.type === 'coapServer' && typeof coapResources === 'function') {
+      coapResources(d).forEach(r => {
+        if (!r || S.sim.t - (r.lastSample || 0) < 1000) return;
+        const v = coapResValue(d, r);
+        if (v == null || !isFinite(Number(v))) return;
+        r.lastSample = S.sim.t; r.hist = r.hist || [];
+        r.hist.push({ t: S.sim.t, v: Number(v) });
+        if (r.hist.length > MAX_SAMPLES) r.hist.shift();
+      });
+    } else if (d.type === 'bacnetDev' && typeof bacObjects === 'function') {
+      bacObjects(d).forEach(o => {
+        if (!o || S.sim.t - (o.lastSample || 0) < 1000) return;
+        const v = bacValue(d, o);
+        if (v == null || !isFinite(Number(v))) return;
+        o.lastSample = S.sim.t; o.hist = o.hist || [];
+        o.hist.push({ t: S.sim.t, v: Number(v) });
+        if (o.hist.length > MAX_SAMPLES) o.hist.shift();
+      });
+    }
+  }
 }
 function sampleVars() {
   for (const d of S.devices) {
@@ -4563,7 +4810,9 @@ function tickSim(dt) {
   const sim = S.sim;
   sim.t += dt * sim.speed;
   sampleSensors(dt);
+  if (typeof autoPollMasterVars === 'function') autoPollMasterVars();
   sampleVars();
+  if (typeof samplePlatformPoints === 'function') samplePlatformPoints();
   updateDiscrete();
   if (typeof syncMqttDiInputs === 'function') syncMqttDiInputs();
   if (typeof mqttAutoReport === 'function') mqttAutoReport(dt);
@@ -4794,6 +5043,14 @@ function devValueBase(d) {
   if (def.role === 'master') {
     const n = (d.cfg.polls || []).length;
     return { html: '<b>' + n + '</b><span class="u">条轮询</span>', txt: n + ' 条轮询' };
+  }
+  if (d.type === 'loraServer') {
+    const n = Object.keys((d.state && d.state.devs) || {}).length;
+    return { html: '<b>' + n + '</b><span class="u">台节点</span>', txt: n + ' 台节点' };
+  }
+  if (d.type === 'nbiotPlatform') {
+    const n = Object.keys((d.state && d.state.ues) || {}).length;
+    return { html: '<b>' + n + '</b><span class="u">台终端</span>', txt: n + ' 台终端' };
   }
   if (def.kind === 'app') {
     const nw = ((d.cfg.page || {}).widgets || []).length;
@@ -6789,11 +7046,11 @@ function opcNodesHTML(d) {
   if (!nodes.length) return '<p class="cfg-help" style="border:0;padding:0;margin:0">服务器地址空间为空，可在 OPC UA 服务器的配置里添加节点。</p>';
   const subs = (d.state.opcSubs || []).map(s => s.id);
   return '<div class="cfg-opc-list">' + nodes.map(n => {
-    const raw = opcNodeValue(srv, n);
-    const val = (Number.isFinite(Number(raw)) ? Number(raw).toFixed(n.digits == null ? 1 : n.digits) : String(raw)) + ' ' + (n.unit || '');
+    const val = ((typeof opcValText === 'function') ? opcValText(srv, n) : String(opcNodeValue(srv, n))) + ' ' + (n.unit || '');
     const sub = subs.includes(n.id);
     return '<div class="cfg-opc-row"><span class="id">' + esc(n.id) + '</span><b>' + esc(n.name) + '</b>' +
       '<span class="val" data-opcval="' + esc(n.id) + '">' + esc(val) + '</span>' +
+      '<span class="cfg-mq-st">' + (n.ro ? '只读' : '读写') + '</span>' +
       '<button class="btn sm" data-opcread="' + esc(n.id) + '">读取</button>' +
       '<button class="btn sm' + (sub ? ' on' : '') + '" data-opcsub="' + esc(n.id) + '">' + (sub ? '已订阅' : '订阅') + '</button></div>';
   }).join('') + '</div>';
@@ -6817,11 +7074,32 @@ function opcServerValsHTML(d) {
   const nodes = d.state.nodes || d.cfg.nodes || [];
   if (!nodes.length) return '<p class="cfg-help" style="border:0;padding:0;margin:0">还没有节点：在上面的表里点「添加一行」。</p>';
   return '<div class="cfg-recv">' + nodes.map(n => {
-    const dg = n.digits == null ? 1 : n.digits;
-    const raw = n.reg != null && d.regs && d.regs[n.reg] != null ? Number(d.regs[n.reg]) / Math.pow(10, dg) : n.val;
-    const txt = Number.isFinite(Number(raw)) && typeof raw !== 'string' ? Number(raw).toFixed(dg) : String(raw == null ? '—' : raw);
+    const txt = (typeof opcValText === 'function') ? opcValText(d, n) : String(n.val == null ? '—' : n.val);
+    const src = n.srcVar ? '绑定变量' : (n.reg != null ? '寄存器 ' + esc(String(n.reg)) : '静态值');
     return '<div class="cfg-recv-row"><b>' + esc(n.id + ' ' + (n.name || '')) + '</b><span>' + esc(txt + ' ' + (n.unit || '')) + '</span>' +
-      '<em>' + (n.reg != null ? '寄存器 ' + esc(String(n.reg)) : '静态值') + '</em></div>';
+      '<em>' + esc(src + (n.ro ? ' · 只读' : ' · 读写')) + '</em></div>';
+  }).join('') + '</div>';
+}
+function loraServerDevsHTML(d) {
+  const ds = d.state.devs || {};
+  const ids = Object.keys(ds);
+  if (!ids.length) return '<p class="cfg-help" style="border:0;padding:0;margin:0">还没有入网节点：把 LoRa 节点 RF 接网关 RF、网关 ETH 接本服务器 ETH，节点控制台 join / uplink 后这里出现。</p>';
+  return '<div class="cfg-recv">' + ids.map(id => {
+    const n = ds[id];
+    const v = (n.val != null && isFinite(Number(n.val))) ? Number(n.val).toFixed(1) : '—';
+    return '<div class="cfg-recv-row"><b>' + esc((n.name || id) + ' ' + (n.addr || '')) + '</b><span>' + esc(v) + '</span>' +
+      '<em>' + esc('FCnt ' + (n.fcnt || 0) + ' · RSSI ' + (n.rssi != null ? n.rssi + 'dBm' : '—') + ' · SNR ' + (n.snr != null ? n.snr + 'dB' : '—')) + '</em></div>';
+  }).join('') + '</div>';
+}
+function nbPlatformHTML(d) {
+  const us = d.state.ues || {};
+  const ids = Object.keys(us);
+  if (!ids.length) return '<p class="cfg-help" style="border:0;padding:0;margin:0">还没有终端附着：把 NB-IoT 节点 NB 口接基站 NB 口、基站 ETH 接本平台 ETH，节点控制台 attach / uplink 后这里出现。</p>';
+  return '<div class="cfg-recv">' + ids.map(id => {
+    const u = us[id];
+    const v = (u.val != null && isFinite(Number(u.val))) ? Number(u.val).toFixed(1) : '—';
+    return '<div class="cfg-recv-row"><b>' + esc((u.name || id) + ' ' + (u.ip || '')) + '</b><span>' + esc(v) + '</span>' +
+      '<em>' + esc('RSRP ' + (u.rsrp != null ? u.rsrp + 'dBm' : '—') + ' · SINR ' + (u.sinr != null ? u.sinr + 'dB' : '—')) + '</em></div>';
   }).join('') + '</div>';
 }
 function refreshCfgLive(d) {
@@ -6896,6 +7174,8 @@ function refreshCfgLive(d) {
   if (DEFS[d.type].role === 'opcserver') {
     setHtml('cfgOpcVals', opcServerValsHTML(d));
   }
+  if (d.type === 'loraServer') setHtml('cfgLoraDevs', loraServerDevsHTML(d));
+  if (d.type === 'nbiotPlatform') setHtml('cfgNbPlatformList', nbPlatformHTML(d));
   if (DEFS[d.type].role === 'opcclient') {
     const srv = (typeof opcServerOf === 'function') ? opcServerOf(d) : null;
     if (srv && typeof opcNodes === 'function') {
@@ -6903,8 +7183,7 @@ function refreshCfgLive(d) {
       document.querySelectorAll('#cfgBody [data-opcval]').forEach(el => {
         const n = nodes.find(x => x.id === el.dataset.opcval);
         if (!n) return;
-        const raw = opcNodeValue(srv, n);
-        const txt = (Number.isFinite(Number(raw)) ? Number(raw).toFixed(n.digits == null ? 1 : n.digits) : String(raw)) + ' ' + (n.unit || '');
+        const txt = ((typeof opcValText === 'function') ? opcValText(srv, n) : String(opcNodeValue(srv, n))) + ' ' + (n.unit || '');
         if (el.textContent !== txt) el.textContent = txt;
       });
     }
@@ -7171,7 +7450,12 @@ function cfgSchema(d) {
       txt('IP 地址', d.cfg, 'ip', { help: '主站用这个地址访问；同网段内不能重复' })
     ];
     if (d.cfg.port != null) f.push(num('端口', d.cfg, 'port', { min: 1, max: 65535,
-      help: d.type === 'broker' ? 'MQTT 默认 1883；客户端要填同样的端口' : (d.type === 'tcpServer' ? '监听的 TCP 端口，客户端按它连接' : 'Modbus TCP 默认 502') }));
+      help: d.type === 'broker' ? 'MQTT 默认 1883；客户端要填同样的端口'
+        : d.type === 'tcpServer' ? '监听的 TCP 端口，客户端按它连接'
+        : d.type === 'opcServer' ? 'OPC UA 默认 4840'
+        : d.type === 'coapServer' ? 'CoAP over UDP 默认 5683'
+        : d.type === 'bacnetDev' ? 'BACnet/IP 默认 47808'
+        : 'Modbus TCP 默认 502' }));
     if (isSlaveTcp) f.push(num('单元 ID', d.cfg, 'addr', { min: 1, max: 247, help: '等价于 RTU 的从站地址，TCP 帧里也要带' }));
     if (def.role === 'serialgw') {
       f.push(sel('工作模式', d.cfg, 'mode', [
@@ -7496,7 +7780,7 @@ function cfgSchema(d) {
         { k: 'digits', label: '小数', w: '40px' },
         { k: 'min', label: '工程下限', w: '58px' },
         { k: 'max', label: '工程上限', w: '58px' },
-        { k: 'every', label: '周期ms', w: '52px' }
+        { k: 'every', label: '轮询周期ms', w: '64px' }
       ], d.cfg.vars || []),
       q: {
         '变量名': '显示在看板 / 可视化终端数据源列表里的名字，同一设备内不要重复',
@@ -7511,9 +7795,11 @@ function cfgSchema(d) {
         '小数': '显示保留几位小数',
         '工程下限': '换算后的工程量下限，同时是曲线 Y 轴的下边界',
         '工程上限': '换算后的工程量上限，同时是曲线 Y 轴的上边界',
-        '周期ms': '历史采样与曲线刷新周期，越小曲线越密'
+        '轮询周期ms': '主站按这个周期发 Modbus 03 读帧扫描该寄存器（最小 200ms，默认 1000ms）；画面/看板读的是轮询缓存，轮询停了数据就变 —（过期）'
       },
-      help: '一行 = 一个数据点：从站号 + 寄存器 + 通路。通路决定去哪个网络找，多台串口服务器时必填。' +
+      help: (d.type === 'master' ? '一行 = 一个采集点（tag）：主站按「轮询周期」自动发 03 读帧把寄存器读回来存进缓存，可视化终端 / 看板读的是这份缓存。' +
+        '所以必须先跑仿真、主站真的轮询成功，画面才有数据；通道断线 / 波特率不符 / 从站断电时轮询失败，过几个周期数据变 —。' +
+        '（PLC 变量是 PLC 内部寄存器，直接读，不需要轮询。）' : '') + '一行 = 一个数据点：从站号 + 寄存器 + 通路。通路决定去哪个网络找，多台串口服务器时必填。' +
         '通路：地址只在一条链路内唯一 —— 本机 485 上有从站1、串口服务器后面也有从站1 时，用「通路」列指定走哪条，别靠自动。' +
         '换算两种方式：① 只填「比例」，读数 × 比例（0.1 = 除以 10）；' +
         '② 填「原始下限/上限」+「工程下限/上限」做线性换算，例如 原始 0~1000 → 工程 0~100，则 260 显示 26.0（此时比例不生效）。' });
@@ -7620,10 +7906,13 @@ function cfgSchema(d) {
         options: () => [['Double', 'Double'], ['Float', 'Float'], ['Int32', 'Int32'], ['Boolean', 'Boolean'], ['String', 'String']] },
       { k: 'val', label: '初值', w: '52px' },
       { k: 'unit', label: '单位', w: '42px' },
-      { k: 'reg', label: '绑定寄存器', w: '64px' },
-      { k: 'digits', label: '小数位', w: '46px' }
+      { k: 'reg', label: '本机寄存器', w: '64px' },
+      { k: 'digits', label: '小数位', w: '46px' },
+      { k: 'ro', label: '只读(1/0)', w: '52px' },
+      { k: 'srcVar', label: '绑定现场变量（主站/PLC）', type: 'select', w: '150px',
+        options: () => (typeof platVarChoices === 'function' ? platVarChoices() : [['', '—']]) }
     ], d.state.nodes || d.cfg.nodes || []),
-      help: '绑定本机寄存器（如 40001）后，节点值 = 寄存器值 ÷ 10^小数位：在下方「寄存器」写 40001 或客户端 write，节点值立即变化；客户端 read / 订阅推送也会读到新值。' });
+      help: '本机寄存器（如 40001）绑定后节点值 = 寄存器值 ÷ 10^小数位；绑定现场变量后节点值跟随该主站 / PLC 变量实时刷新（优先于本机寄存器）。只读填 1 的节点（如 Temperature / Humidity）拒绝 Write 与 HMI 写入，填 0 才可写（如 Setpoint）。节点也可在可视化终端里作为平台数据点读取 / 写入。' });
     G.push({ title: '节点当前值（实时）', html: '<div id="cfgOpcVals">' + opcServerValsHTML(d) + '</div>',
       help: '对应客户端 browse / read 看到的值；随寄存器写入或客户端 write 实时变化。' });
   }
@@ -7649,6 +7938,14 @@ function cfgSchema(d) {
       txt('网关 ID', d.cfg, 'gwId'), num('中心频率 MHz', d.cfg, 'freq', { step: 0.1 })
     ] });
   }
+  if (d.type === 'loraServer') {
+    G.push({ title: '已入网节点（实时数据源）', html: '<div id="cfgLoraDevs">' + loraServerDevsHTML(d) + '</div>',
+      help: '节点 join 后在服务器登记（DevAddr），每次上行更新「上行值」。可视化终端添加本服务器为设备连接后，可把各节点的上行值作为平台数据点绑定到数值卡 / 曲线。' });
+  }
+  if (d.type === 'nbiotPlatform') {
+    G.push({ title: '平台下挂终端（实时数据源）', html: '<div id="cfgNbPlatformList">' + nbPlatformHTML(d) + '</div>',
+      help: 'NB-IoT 节点 → 基站（NB 口）→ 基站 ETH → 本平台 ETH；节点 attach / uplink 后平台记录终端 IP、RSRP / SINR 与上行值。可视化终端添加本平台为设备连接后，可把「终端 上行」作为平台数据点读取。' });
+  }
 
   /* NB-IoT */
   if (def.role === 'nbiotnode') {
@@ -7673,16 +7970,22 @@ function cfgSchema(d) {
   if (def.role === 'coapserver') {
     G.push({ title: 'CoAP 资源表', html: cfgTable('resources', [
       { k: 'path', label: '路径' }, { k: 'val', label: '当前值' }, { k: 'unit', label: '单位' },
-      { k: 'method', label: '方法' }, { k: 'reg', label: '绑定寄存器' }
-    ], d.state.res || d.cfg.resources || []) });
+      { k: 'method', label: '方法' }, { k: 'reg', label: '本机寄存器' },
+      { k: 'srcVar', label: '绑定现场变量（主站/PLC）', type: 'select', w: '150px',
+        options: () => (typeof platVarChoices === 'function' ? platVarChoices() : [['', '—']]) }
+    ], d.state.res || d.cfg.resources || []),
+      help: 'GET 资源只读、POST 资源可写；资源值可绑定本机寄存器或主站 / PLC 变量实时刷新。可视化终端把资源当平台数据点：GET 只显示、POST 可用按钮 / 设置值写入（产生 CoAP POST 报文）。' });
   }
 
   /* BACnet */
   if (def.role === 'bacnetdev' || def.role === 'bacnetclient') {
     G.push({ title: 'BACnet 对象表', html: cfgTable('objects', [
       { k: 'id', label: '对象 ID' }, { k: 'name', label: '名称' }, { k: 'type', label: '类型' },
-      { k: 'val', label: '当前值' }, { k: 'unit', label: '单位' }, { k: 'ro', label: '只读(1/0)' }
-    ], d.state.objs || d.cfg.objects || []), help: 'AI/BI 只读，AV/BV 可写；RO 填 1 表示只读。' });
+      { k: 'val', label: '当前值' }, { k: 'unit', label: '单位' }, { k: 'ro', label: '只读(1/0)' },
+      { k: 'srcVar', label: '绑定现场变量（主站/PLC）', type: 'select', w: '150px',
+        options: () => (typeof platVarChoices === 'function' ? platVarChoices() : [['', '—']]) }
+    ], d.state.objs || d.cfg.objects || []),
+      help: 'AI/BI 只读，AV/BV 可写；RO 填 1 表示只读。对象值可绑定主站 / PLC 变量实时刷新；可视化终端把对象当平台数据点：只读对象只显示，可写对象（AV/BV）可用按钮 / 设置值写入（产生 WriteProperty 报文）。' });
   }
 
   /* 开关量：手动开关 / 采集 / 输出 / 指示灯 */
@@ -8081,9 +8384,9 @@ function bindCfgEvents(d) {
       const defaults = {
         rules: { name: 'R' + (arr.length + 1), src: 'topic/#', op: '>', th: 0, action: 'pub', topic: 'alarm', payload: 'ALERT', dev: '', coil: 1, value: 1 },
         maps: { slave: 1, reg: 40001, topic: 'device/value', scale: 1, qos: 0, every: 2000 },
-        nodes: { id: 'ns=1;i=' + (arr.length + 1), name: 'NewNode', type: 'Double', val: 0, unit: '', reg: null },
-        resources: { path: '/s/new', val: 0, unit: '', method: 'GET', reg: null },
-        objects: { id: 'AV:' + (arr.length + 1), name: 'NewObject', type: 'AV', val: 0, unit: '', ro: 0 },
+        nodes: { id: 'ns=1;i=' + (arr.length + 1), name: 'NewNode', type: 'Double', val: 0, unit: '', reg: null, ro: 0, srcVar: '' },
+        resources: { path: '/s/new', val: 0, unit: '', method: 'GET', reg: null, srcVar: '' },
+        objects: { id: 'AV:' + (arr.length + 1), name: 'NewObject', type: 'AV', val: 0, unit: '', ro: 0, srcVar: '' },
         vars: { name: 'V' + (arr.length + 1), devId: '', slave: 1, reg: 40001, unit: '', scale: 1, digits: 1, min: 0, max: 100, every: 1000 },
         tcpDevs: { devId: '', ip: '', port: 502, unit: '', note: '' },
         subs: { topic: 'factory/#', qos: 0, out: '' },
@@ -8134,6 +8437,7 @@ function pgWkindOf(w, ss) {
   if (!w) return 'reg';
   if (w.wkind) return w.wkind;
   const s = (ss || []).find(x => x.id === w.src);
+  if (s && s.platPoint) return 'plat';
   return (s && s.mqttVar && s.mqttPub && s.writable) ? 'var' : 'reg';
 }
 /* 写入变量：只允许已建立、且当前画面连得上的项目变量 */
@@ -8162,6 +8466,24 @@ function writeVar(consumer, srcId, value, wkind, pubTopic, coilNo) {
     return { ok: true, dev: s.owner, raw: enc.payload, mqtt: true, cmd: true, topic: s.cmdTopic,
       msg: '已下发控制主题 ' + s.cmdTopic + ' = ' + enc.payload };
   }
+  /* 平台数据点写入：OPC UA Write / CoAP POST / BACnet WriteProperty（走对应协议服务并记报文） */
+  if (wkind === 'plat') {
+    const sp = seriesList(consumer).find(x => x.id === srcId);
+    if (!sp || !sp.platPoint) return { err: '写入目标不是平台数据点：请把数据源绑定到 OPC UA / CoAP / BACnet 的平台点' };
+    if (!sp.writable) return { err: '该平台点只读（OPC 只读节点 / LoRa·NB-IoT 上行 / CoAP GET / BACnet AI），不能写入' };
+    if (sp.netOk === false) return { err: '画面与平台设备未连通：先把画面接到同一台交换机' };
+    let r = null;
+    if (sp.pointKind === 'opc' && typeof opcPointWrite === 'function') r = opcPointWrite(consumer, sp.owner, sp.pointDef, value);
+    else if (sp.pointKind === 'coap' && typeof coapPointPost === 'function') r = coapPointPost(consumer, sp.owner, sp.pointDef, value);
+    else if (sp.pointKind === 'bacnet' && typeof bacPointWrite === 'function') r = bacPointWrite(consumer, sp.owner, sp.pointDef, value);
+    if (!r) return { err: '该平台点不支持写入' };
+    if (!r.ok) return { err: r.err || '写入失败' };
+    if (typeof updateAnalogChannels === 'function') updateAnalogChannels(false);
+    if (typeof updateDiscrete === 'function') updateDiscrete();
+    if (typeof refreshCardsSoft === 'function') refreshCardsSoft();
+    if (typeof drawWires === 'function') drawWires();
+    return { ok: true, dev: sp.owner, raw: value, plat: true, msg: r.msg };
+  }
   const s = seriesList(consumer).find(x => x.id === srcId);
   if (!s || !s.varDef) return { err: '目标变量不存在，先去变量表建立' };
   if (!s.reachable) return { err: '未连通：先把画面设备接到变量的来源设备' };
@@ -8170,13 +8492,38 @@ function writeVar(consumer, srcId, value, wkind, pubTopic, coilNo) {
   /* 写入要按变量自己的换算反算：线性换算的变量不能只按比例回退 */
   const raw = engToRaw(value, v);
   if (!Number.isFinite(raw)) return { err: '写入值无效' };
-  if (wkind === 'coil') {
-    /* 线圈号由组件属性里的「线圈号」指定；老数据没有时退回变量里的 coil / reg */
-    const n = Number(coilNo) || Number(v.coil) || Number(v.reg) || 1;
-    dev.coils[n] = raw ? 1 : 0;
-  } else {
-    dev.regs[String(Number(v.reg) || 40001)] = raw;
+  const coilN = wkind === 'coil' ? (Number(coilNo) || Number(v.coil) || Number(v.reg) || 1) : 0;
+  /* 真实闭环：主站变量由主站经 Modbus 下发（06 写单寄存器 / 05 写单线圈），报文监视器能看到 TX/RX 帧；
+     串口服务器 / 网口从站按链路自动选 RTU / TCP。 */
+  if (s.owner && s.owner.type === 'master') {
+    const master = s.owner;
+    const rs = resolveVarSource(master, v);
+    if (!rs.err && rs.dev) {
+      let medium = 'rtu', route = '';
+      if (rs.via) { medium = 'tcp'; route = rs.via.id; }
+      else if (v.route === 'local') { medium = 'rtu'; route = 'local'; }
+      else if (v.route && v.route !== 'auto') { medium = 'tcp'; route = v.route; }
+      else if (!segment(master, 'A', 'rs485').includes(rs.dev)) { medium = 'tcp'; }
+      const regAddr = Number(v.reg) >= 40001 ? Number(v.reg) - 40001 : Math.max(0, Number(v.reg) - 1);
+      const job = wkind === 'coil'
+        ? { slave: Number(rs.dev.cfg.addr) || 1, func: 5, coil: Math.max(0, coilN - 1), val: raw ? 1 : 0, every: 0 }
+        : { slave: Number(rs.dev.cfg.addr) || 1, func: 6, reg: regAddr, val: raw & 0xFFFF, every: 0 };
+      job.via = medium === 'tcp' ? 'tcp' : 'rtu';
+      if (route) job.route = route; else if (medium === 'tcp') job.targetDevId = rs.dev.id;
+      const before = S.packets.length;
+      issue(master, job, medium);
+      const bad = S.packets.slice(before).find(x => x.status === 'err');
+      if (bad) return { err: '主站下发失败：' + (bad.desc || '') + (bad.note ? '（' + bad.note + '）' : '') };
+      if (typeof updateAnalogChannels === 'function') updateAnalogChannels(false);
+      if (typeof updateDiscrete === 'function') updateDiscrete();
+      if (typeof refreshCardsSoft === 'function') refreshCardsSoft();
+      if (typeof drawWires === 'function') drawWires();
+      return { ok: true, dev, raw, bus: true };
+    }
   }
+  /* 非主站变量（PLC 等）：直接写寄存器 / 线圈 */
+  if (wkind === 'coil') dev.coils[coilN] = raw ? 1 : 0;
+  else dev.regs[String(Number(v.reg) || 40001)] = raw;
   /* 写完立刻刷新执行器（AO / DO / 指示灯）与卡片，暂停仿真时也能看到效果 */
   if (typeof updateAnalogChannels === 'function') updateAnalogChannels(false);
   if (typeof updateDiscrete === 'function') updateDiscrete();
@@ -8206,13 +8553,15 @@ function pageOf(d) {
 }
 /* 画面可配置的设备：画布上带 IP / 作为数据采集方的设备 */
 function pageDeviceCandidates(consumer) {
+  /* 平台 / 采集层设备：主站 / PLC / 网关 / Broker / OPC UA 服务器 / LoRaWAN 服务器 / NB-IoT 平台 / CoAP 服务器 / BACnet 设备 */
+  const PLAT = ['opcserver', 'loraserver', 'coapserver', 'bacnetdev', 'nbiotplatform'];
   return S.devices.filter(d => {
     if (consumer && d.id === consumer.id) return false;
     const def = DEFS[d.type];
     if (!def) return false;
-    /* MQTT 终端 / 节点是 Broker 后面的发布/订阅者：大屏经 Broker 的点表取数，不直接连接它们 */
-    if (d.type === 'mqttClient' || d.type === 'node') return false;
-    /* 采集方：主站 / PLC / 网关 / Broker / OPC 服务器等，用 IP 区分 */
+    /* MQTT 终端 / 节点是 Broker 后面的发布/订阅者；NB-IoT 基站是无线接入网，数据在平台上 → 都不直接给大屏 */
+    if (d.type === 'mqttClient' || d.type === 'node' || d.type === 'nbiotBS') return false;
+    if (PLAT.includes(def.role)) return true;
     return !!(d.cfg && d.cfg.ip) || ['master', 'both', 'broker'].includes(def.role);
   });
 }
@@ -8233,11 +8582,15 @@ function pgVarList(consumer, purpose, devices) {
   if (Array.isArray(devices)) allowed = new Set(devices);
   else if (d && d.cfg && d.type === 'hmi') allowed = new Set(pageOf(d).devices || []);
   return seriesList(consumer).filter(s => {
-    if (!s.varDef) return false;
+    /* 可绑定的数据点：主站 / PLC 变量表、Broker MQTT 变量表、平台设备（OPC UA / LoRaWAN / NB-IoT / CoAP / BACnet）的平台点 */
+    if (!(s.varDef || s.platPoint)) return false;
     if (allowed && !allowed.has(s.owner ? s.owner.id : s.devId)) return false;
     const pub = !!(s.mqttVar && s.mqttPub);
-    if (purpose === 'read' && pub) return false;
-    if (purpose === 'write' && s.mqttVar && !pub) return false;
+    if (purpose === 'read' && (pub || (s.platPoint && s.readable === false))) return false;
+    if (purpose === 'write') {
+      if (s.mqttVar && !pub) return false;
+      if (s.platPoint && !s.writable) return false;
+    }
     return true;
   });
 }
@@ -8293,6 +8646,17 @@ function pgSourcesHTML(d, p) {
         '到 Broker 配置抽屉 → 展开<b>MQTT 变量表</b> → 点<b>从网内 MQTT 终端生成点表</b>：' +
         '订阅变量（读状态主题）和发布变量（写控制主题）成对生成，再回来选。</div>';
     }
+    const platRoles = ['opcserver', 'loraserver', 'coapserver', 'bacnetdev', 'nbiotplatform'];
+    if (devs.length && devs.every(dv => DEFS[dv.type] && platRoles.includes(DEFS[dv.type].role))) {
+      const kinds = devs.map(dv => DEFS[dv.type].role);
+      const tips = [];
+      if (kinds.includes('opcserver')) tips.push('OPC UA 服务器：双击服务器在「地址空间节点」里添加节点（可绑定本机寄存器或主站 / PLC 变量）');
+      if (kinds.includes('loraserver')) tips.push('LoRaWAN 服务器：把 LoRa 节点 RF 接网关 RF、网关 ETH 接服务器 ETH，节点控制台 join 并 uplink');
+      if (kinds.includes('nbiotplatform')) tips.push('NB-IoT 物联网平台：把节点 NB 口接基站 NB 口、基站 ETH 接平台 ETH，节点控制台 attach 并 uplink');
+      if (kinds.includes('coapserver')) tips.push('CoAP 服务器：双击服务器在「CoAP 资源表」里添加资源');
+      if (kinds.includes('bacnetdev')) tips.push('BACnet/IP 设备：双击设备在「BACnet 对象表」里添加对象');
+      return '<div class="pg-src-empty">已添加的是<b>平台设备</b>，目前还没有平台数据点：<br><br>· ' + tips.join('<br>· ') + '</div>';
+    }
     return '<div class="pg-src-empty">已添加的设备还没有建立变量。<br><br>' +
       '主站 / PLC：到<b>变量映射表</b>添加一行（变量名 + 从站 + 寄存器，如 40001）；' +
       'Broker：到<b>MQTT 变量表</b>点「从网内 MQTT 终端生成点表」。</div>';
@@ -8345,7 +8709,8 @@ function pgWidgetHTML(w, i) {
   let body = '';
   if (w.t === 'value') {
     body = '<div class="pg-val' + (off ? ' off' : '') + '">' + esc(val) + '<small>' + esc(unit) + '</small></div>' +
-      (off ? '<div class="pg-cap">未连通 · 先接好网络</div>' : '');
+      (off ? '<div class="pg-cap">未连通 · 先接好网络</div>'
+        : (!s ? '' : ((s.val == null && s.err) ? '<div class="pg-cap">' + esc(s.err) + '</div>' : '')));
   } else if (w.t === 'gauge') {
     const pct = (!off && s && s.val != null) ? Math.max(0, Math.min(1, (s.val - s.min) / ((s.max - s.min) || 1))) : 0;
     const arc = 207.3;
@@ -8373,9 +8738,11 @@ function pgWidgetHTML(w, i) {
   } else if (w.t === 'button') {
     const wk = pgWkindOf(w, ss);
     const varWr = !!(s && s.mqttVar && s.mqttPub && s.writable && s.cmdTopic);
-    /* MQTT 自定义主题 / 发布变量按钮不看状态值是否收到消息，只要有主题且网络可达就能点 */
+    const platWr = !!(s && s.platPoint && s.writable);
+    /* MQTT 自定义主题 / 发布变量 / 平台点按钮不看状态值是否收到消息，只要有主题或可写且网络可达就能点 */
     const on = wk === 'mqtt' ? !!w.pubTopic
       : wk === 'var' ? (varWr && s.netOk !== false)
+      : wk === 'plat' ? (platWr && s.netOk !== false && !!w.src)
       : (s && s.reachable !== false && w.src);
     body = '<div class="pg-btn-wrap"><button class="pg-wbtn' + (on ? '' : ' off') + '" data-wbtn="' + i + '"' +
       (on ? '' : ' disabled') + '>' + esc(w.title || '执行') + '</button>' +
@@ -8383,22 +8750,29 @@ function pgWidgetHTML(w, i) {
         : wk === 'var' ? (s && s.mqttVar ? (varWr ? '控制主题 ' + esc(s.cmdTopic) + ' = ' + esc(w.value == null ? 1 : w.value)
             : '订阅变量只读 · 请绑定发布变量')
           : '请先绑定 MQTT 发布变量')
+        : wk === 'plat' ? (s && s.platPoint ? (platWr ? '平台点写入 ' + esc((s.pointKind || '').toUpperCase()) + ' = ' + esc(w.value == null ? 1 : w.value)
+            : '平台点只读 · 不能控制')
+          : '请先绑定平台数据点')
         : wk === 'coil' ? '写线圈 ' + esc(w.coil == null ? 1 : w.coil) + ' = ' + esc(w.value == null ? 1 : w.value)
         : '写入 ' + esc(w.value == null ? 1 : w.value)) +
-      (off && wk !== 'var' ? ' · 未连通' : '') + '</div></div>';
+      (off && wk !== 'var' && wk !== 'plat' ? ' · 未连通' : '') + '</div></div>';
   } else if (w.t === 'setter') {
     const wk = pgWkindOf(w, ss);
     const varWr = !!(s && s.mqttVar && s.mqttPub && s.writable && s.cmdTopic);
+    const platWr = !!(s && s.platPoint && s.writable);
     const on = wk === 'mqtt' ? !!w.pubTopic
       : wk === 'var' ? (varWr && s.netOk !== false)
+      : wk === 'plat' ? (platWr && s.netOk !== false && !!w.src)
       : (s && s.reachable !== false && w.src);
     body = '<div class="pg-set-wrap"><input class="pg-wset" data-wset="' + i + '" type="number" step="any" value="' +
       esc(w.value == null ? 0 : w.value) + '"' + (on ? '' : ' disabled') + ' />' +
       '<button class="pg-wbtn sm" data-wbtn="' + i + '"' + (on ? '' : ' disabled') + '>写入</button>' +
       '<div class="pg-cap">' + (wk === 'var'
         ? (s && s.mqttVar ? (varWr ? '控制主题 ' + esc(s.cmdTopic) + ' ← 写入值' : '订阅变量只读 · 请绑定发布变量') : '请先绑定 MQTT 发布变量')
-        : off ? '未连通 · 不可写入' : (wk === 'mqtt' ? '发布到 ' + esc(w.pubTopic || '（未设主题）')
-          : wk === 'coil' ? '写线圈 ' + esc(w.coil == null ? 1 : w.coil) + '（开关量）' : '写寄存器 / 线圈')) + '</div></div>';
+        : wk === 'plat'
+          ? (s && s.platPoint ? (platWr ? '平台点写入 ' + esc((s.pointKind || '').toUpperCase()) + ' ← 写入值' : '平台点只读 · 不能控制') : '请先绑定平台数据点')
+          : off ? '未连通 · 不可写入' : (wk === 'mqtt' ? '发布到 ' + esc(w.pubTopic || '（未设主题）')
+            : wk === 'coil' ? '写线圈 ' + esc(w.coil == null ? 1 : w.coil) + '（开关量）' : '写寄存器 / 线圈')) + '</div></div>';
   } else if (w.t === 'text') {
     body = '<div class="pg-text">' + esc(w.text || '双击这里输入文字') + '</div>';
   }
@@ -8486,13 +8860,21 @@ function pgPropHTML() {
       h += '<label>写入值<input id="pVal" type="number" step="any" value="' + esc(w.value == null ? (w.t === 'button' ? 1 : 0) : w.value) + '"' +
         (w.t === 'setter' ? ' placeholder="默认值，运行时可改"' : '') + '></label>' +
         '<label>写入到<select id="pWkind">' +
+        '<option value="plat"' + (wk === 'plat' ? ' selected' : '') + '>平台点写入（OPC UA / CoAP / BACnet）</option>' +
         '<option value="var"' + (wk === 'var' ? ' selected' : '') + '>MQTT 发布变量（发布控制主题）</option>' +
-        '<option value="reg"' + (!['coil', 'mqtt', 'var'].includes(wk) ? ' selected' : '') + '>保持寄存器</option>' +
+        '<option value="reg"' + (!['coil', 'mqtt', 'var', 'plat'].includes(wk) ? ' selected' : '') + '>保持寄存器（主站下发）</option>' +
         '<option value="coil"' + (wk === 'coil' ? ' selected' : '') + '>线圈（开关量）</option>' +
         '<option value="mqtt"' + (wk === 'mqtt' ? ' selected' : '') + '>MQTT 自定义主题（高级）</option></select></label>' +
         (wk === 'mqtt'
           ? '<label>发布主题<input id="pPubTopic" value="' + esc(w.pubTopic || '') + '" placeholder="如 alarm/temp"></label>' +
             '<div class="pg-hint">点按钮时把上面的「写入值」发布到这条主题，同网段的 Broker 转发给订阅者。不需要先建变量（自定义报文，适合演示）。</div>'
+          : '') +
+        (wk === 'plat'
+          ? '<div class="pg-hint">' + (srcVar && srcVar.platPoint
+            ? (srcVar.writable
+              ? '平台数据点：' + esc(srcVar.mode || '') + '。写入经对应协议服务下发（' + (srcVar.pointKind === 'opc' ? 'OPC UA Write' : srcVar.pointKind === 'coap' ? 'CoAP POST' : 'BACnet WriteProperty') + '），报文监视器能看到请求 / 应答帧。'
+              : '该平台点只读（' + esc(srcVar.mode || '') + '），不能下发控制：请改选可写平台点（OPC 读写节点 / CoAP POST 资源 / BACnet AV·BV 对象）。')
+            : '请先把「数据源」选为平台设备的可写数据点（OPC UA 读写节点 / CoAP POST 资源 / BACnet AV 对象）。') + '</div>'
           : '') +
         (wk === 'var'
           ? '<div class="pg-hint">' + (srcVar && srcVar.mqttVar
@@ -8757,10 +9139,12 @@ function bindPageProp() {
     if (s) { w.unit = s.unit; w.digits = s.digits; }
     /* 写组件绑定到发布变量时，自动切到「MQTT 发布变量」；切回其它变量则回退寄存器写入 */
     if (w.t === 'button' || w.t === 'setter') {
-      if (s && s.mqttVar && s.mqttPub && s.writable) {
+      if (s && s.platPoint) {
+        w.wkind = 'plat';
+      } else if (s && s.mqttVar && s.mqttPub && s.writable) {
         w.wkind = 'var';
         if (s.dataType === 'bool' && (w.value == null || (w.value !== 0 && w.value !== 1))) w.value = 1;
-      } else if (w.wkind === 'var') {
+      } else if (w.wkind === 'var' || w.wkind === 'plat') {
         w.wkind = 'reg';
       }
     }
@@ -8859,13 +9243,14 @@ function renderPageEditor() {
     const pref = (isHMI && (p.sources || []).length) ? (p.sources.map(id => ss.find(x => x.id === id)).find(Boolean) || null) : null;
     const s = pref || ss[0];
     const writableVar = !!(s && s.mqttVar && s.mqttPub && s.writable);
+    const writablePlat = !!(s && s.platPoint && s.writable);
     p.widgets.push({
       t, title: (PG_TYPES.find(x => x.t === t) || {}).n || t,
       src: t === 'text' ? '' : (s ? s.id : ''), unit: s ? s.unit : '', digits: s ? s.digits : 1,
       hi: t === 'status' ? (s ? s.max * .8 : '') : null, span: t === 'chart' ? 2 : 1,
       text: t === 'text' ? '在这里输入说明文字' : '',
       value: isWrite ? (t === 'button' ? 1 : 0) : undefined,
-      wkind: isWrite ? (writableVar ? 'var' : 'reg') : undefined
+      wkind: isWrite ? (writablePlat ? 'plat' : writableVar ? 'var' : 'reg') : undefined
     });
     pageEdit.sel = p.widgets.length - 1; pageEdit.preview = false;
     renderPageEditor();
@@ -10208,14 +10593,29 @@ function opcNodes(srv) {
   if (!srv.state.nodes) {
     srv.state.nodes = ((srv.cfg && srv.cfg.nodes) || []).map(n => Object.assign({ digits: 1, hist: [] }, n));
   }
-  srv.state.nodes.forEach(n => { if (n.digits == null) n.digits = 1; });
+  srv.state.nodes.forEach(n => {
+    if (n.digits == null) n.digits = 1;
+    if (!Array.isArray(n.hist)) n.hist = [];
+  });
   return srv.state.nodes;
 }
 function opcNodeValue(srv, n) {
+  if (!n) return null;
+  /* 绑定现场变量（主站 / PLC 变量）：节点值跟随变量实时刷新；变量不可达时返回 null（Bad / 无数据） */
+  if (n.srcVar) {
+    const b = (typeof platBoundRead === 'function') ? platBoundRead(srv, n) : null;
+    return b && b.ok ? Number(b.val) : null;
+  }
   if (n.reg != null && srv.regs && srv.regs[n.reg] != null) {
     return Number(srv.regs[n.reg]) / Math.pow(10, Number(n.digits) || 0);
   }
   return n.val;
+}
+/* 节点值显示文本：无数据（绑定变量断开 / 初值为空）显示 — */
+function opcValText(srv, n) {
+  const v = opcNodeValue(srv, n);
+  const dg = n && n.digits != null ? Number(n.digits) : 1;
+  return (v != null && v !== '' && isFinite(Number(v))) ? Number(v).toFixed(dg) : '—';
 }
 function opcFrame(svc, node, val, extra) {
   extra = extra || {};
@@ -10258,7 +10658,7 @@ function opcBrowse(c, target) {
     'BrowseRequest：' + (t ? '浏览 ' + t + ' 的子节点。' : '从 Root 逐层浏览地址空间。'));
 
   const varLine = (n, last) => termPrint('         ' + (last ? '└─ ' : '├─ ') + n.id + '  ' + n.name +
-    '  ' + n.type + ' = ' + Number(opcNodeValue(srv, n)).toFixed(n.digits || 0) + ' ' + (n.unit || ''), 'ok');
+    '  ' + n.type + ' = ' + opcValText(srv, n) + ' ' + (n.unit || '') + (n.ro ? '  [只读]' : ''), 'ok');
   const showVars = () => nodes.forEach((n, i) => varLine(n, i === nodes.length - 1));
 
   if (!t) {
@@ -10293,26 +10693,48 @@ function opcRead(c, key) {
   if (!n) { termPrint('节点不存在：' + key + '（先 browse 看地址空间）', 'err'); return; }
   const val = opcNodeValue(srv, n);
   logOPC('TX', c, srv, opcFrame(2, n, null, { srv }), 'ReadRequest：请求读取变量节点的值与状态码。');
-  logOPC('RX', srv, c, opcFrame(0x82, n, val, { srv }), 'ReadResponse：Good，返回变量值、状态码与源时间戳。');
-  termPrint(n.id + ' ' + n.name + ' = ' + Number(val).toFixed(n.digits || 0) + ' ' + (n.unit || ''), 'ok');
+  logOPC('RX', srv, c, opcFrame(0x82, n, val, { srv }), 'ReadResponse：' + (val == null ? 'Bad（节点无数据）' : 'Good，返回变量值、状态码与源时间戳。'));
+  termPrint(n.id + ' ' + n.name + ' = ' + opcValText(srv, n) + ' ' + (n.unit || '') + (val == null ? '（Bad / 无数据）' : ''), val == null ? 'warn' : 'ok');
   c.state.ok++; srv.state.ok++;
 }
-/* 写服务：对应 OPC UA 的 Write，和"按钮组件写变量"是同一件事 */
+/* OPC UA Write 核心：校验 AccessLevel（只读节点拒绝）、写绑定变量 / 寄存器 / 节点值，并记服务帧；
+   控制台 write 与可视化终端按钮写入共用（HMI 侧相当于内置 OPC UA Client）。 */
+function opcWriteCore(c, srv, n, value) {
+  if (!srv || !n) return { ok: false, err: 'OPC UA 服务器或节点不存在' };
+  const v = Number(value);
+  if (!isFinite(v)) return { ok: false, err: '写入值必须是数字' };
+  if (n.ro) return { ok: false, err: '节点 ' + (n.name || n.id) + ' 是只读节点（AccessLevel = 只读），不能写' };
+  if (n.srcVar) {
+    const wr = (typeof platWriteVarRef === 'function') ? platWriteVarRef(n.srcVar, v) : { ok: false, err: '绑定变量不可写' };
+    if (!wr.ok) return wr;
+  } else if (n.reg != null) {
+    if (!srv.regs) srv.regs = {};
+    srv.regs[n.reg] = Math.round(v * Math.pow(10, Number(n.digits) || 0));
+  } else {
+    n.val = v;
+  }
+  logOPC('TX', c, srv, opcFrame(5, n, v, { srv }), 'WriteRequest：请求把新值写入变量节点。');
+  logOPC('RX', srv, c, opcFrame(0x85, n, v, { srv }), 'WriteResponse：Good，写入成功；值落到绑定的寄存器 / 变量 / 节点当前值。');
+  if (c && c.state) c.state.ok = (c.state.ok || 0) + 1;
+  if (srv && srv.state) srv.state.ok = (srv.state.ok || 0) + 1;
+  if (typeof refreshCardsSoft === 'function') refreshCardsSoft();
+  save();
+  return { ok: true, msg: '已写入 ' + srv.name + ' · ' + (n.name || n.id) + ' = ' + v.toFixed(Number(n.digits) || 0) + ' ' + (n.unit || '') };
+}
 function opcWrite(c, key, value) {
   const srv = opcServerOf(c); if (!srv) { termPrint('同一以太网段上没有 OPC UA 服务器。', 'err'); return; }
   const n = opcFind(opcNodes(srv), key);
   if (!n) { termPrint('节点不存在：' + key + '（先 browse 看地址空间）', 'err'); return; }
   const v = Number(value);
   if (!isFinite(v)) { termPrint('用法：write <节点> <数值>，例如 write ns=1;i=3 28', 'err'); return; }
-  const scale = Math.pow(10, Number(n.digits) || 0);
-  if (n.reg != null) srv.regs[n.reg] = Math.round(v * scale);
-  else n.val = v;
-  logOPC('TX', c, srv, opcFrame(5, n, v, { srv }), 'WriteRequest：请求把新值写入变量节点。');
-  logOPC('RX', srv, c, opcFrame(0x85, n, v, { srv }), 'WriteResponse：Good，写入成功；值落到绑定的寄存器或节点当前值。');
+  const r = opcWriteCore(c, srv, n, value);
+  if (!r.ok) { termPrint(r.err, 'err'); return; }
   termPrint(n.id + ' ' + n.name + ' ← ' + v.toFixed(n.digits || 0) + ' ' + (n.unit || '') + '（写入成功）', 'ok');
-  c.state.ok++; srv.state.ok++;
-  if (typeof refreshCardsSoft === 'function') refreshCardsSoft();
-  save();
+}
+/* 可视化终端（HMI）写入 OPC UA 节点：按节点 id 重新取当前节点对象，避免旧引用 */
+function opcPointWrite(consumer, srv, n, value) {
+  const node = (typeof opcNodes === 'function' ? opcNodes(srv) : []).find(x => x.id === (n && (n.id || n))) || n;
+  return opcWriteCore(consumer, srv, node, value);
 }
 function opcSub(c, key) {
   const srv = opcServerOf(c); if (!srv) { termPrint('找不到 OPC UA 服务器。', 'err'); return; }
@@ -10337,10 +10759,12 @@ function opcUnsub(c, key) {
   termPrint('已取消订阅 ' + n.id, 'warn');
 }
 function recordOPCValue(c, srv, n) {
+  const v0 = opcNodeValue(srv, n);
+  if (v0 == null || !isFinite(Number(v0))) return;
   if (!c.state.topics) c.state.topics = {};
   const k = 'opc:' + n.id;
   const t = c.state.topics[k] || (c.state.topics[k] = { hist: [], val: null, qos: 0 });
-  const v = opcNodeValue(srv, n);
+  const v = Number(v0);
   t.val = v; t.t = S.sim.t;
   t.hist.push({ t: S.sim.t, v });
   if (t.hist.length > MAX_SAMPLES) t.hist.shift();
@@ -10356,6 +10780,7 @@ function opcAutoPush(dt) {
       sub.last = S.sim.t;
       const n = opcNodes(srv).find(x => x.id === sub.id); if (!n) continue;
       const v = opcNodeValue(srv, n);
+      if (v == null || !isFinite(Number(v))) continue;
       logOPC('RX', srv, c, opcFrame(0x83, n, v, { srv }),
         '数据变化通知：' + n.name + ' = ' + Number(v).toFixed(n.digits || 0) + ' ' + (n.unit || ''));
       recordOPCValue(c, srv, n);
@@ -10376,8 +10801,10 @@ function handleOPC(cmd, a, d) {
     const nodes = opcNodes(d);
     termPrint('地址空间（' + nodes.length + ' 节点）：', 'hl');
     nodes.forEach((n, i) => termPrint('  [' + (i + 1) + '] ' + n.id + '  ' + n.name + '  ' + n.type +
-      ' = ' + Number(opcNodeValue(d, n)).toFixed(n.digits || 0) + ' ' + (n.unit || '') +
-      (n.reg != null ? '  ← ' + Number(n.reg) : ''), 'ok'));
+      ' = ' + opcValText(d, n) + ' ' + (n.unit || '') +
+      (n.ro ? '  [只读]' : '  [读写]') +
+      (n.reg != null ? '  ← ' + Number(n.reg) : '') +
+      (n.srcVar ? '  ← 变量 ' + (String(n.srcVar).split(':var')[0] ? ((byId(String(n.srcVar).split(':var')[0]) || {}).name || '?') : '?') : ''), 'ok'));
     return true;
   }
   if (cmd === 'show' && lo === 'subs') {
@@ -10391,7 +10818,7 @@ function handleOPC(cmd, a, d) {
       if (a.length < 6) return termPrint('用法：node add <名称> <类型> <初值> <单位> <寄存器号>', 'err');
       const n = opcNodes(d);
       n.push({ id: opcNextNodeId(n), name: a[2], type: a[3], val: Number(a[4]),
-        unit: a[5], digits: 1, reg: a[6] != null ? Number(a[6]) : null, hist: [] });
+        unit: a[5], digits: 1, reg: a[6] != null ? Number(a[6]) : null, ro: 0, srcVar: '', hist: [] });
       if (typeof syncTablesToCfg === 'function') syncTablesToCfg(d);
       refreshCardsSoft(); termPrint('节点已添加：' + a[2], 'ok'); save(); return true;
     }
@@ -10465,11 +10892,23 @@ function loraJoin(node) {
     node.state.err++; termPrint('入网失败：找不到 LoRa 网关。', 'err'); return false;
   }
   const srv = loraServerOf(gw);
+  if (!srv) {
+    /* 真实 LoRaWAN：JoinRequest 要由网络服务器处理并返回 JoinAccept；只有网关没有服务器不可能入网 */
+    logPkt({ dir: 'TX', medium: 'lora', src: node.name, srcId: node.id, dst: gw.name, dstId: gw.id,
+      hex: 'TIMEOUT', fields: [], ok: false, desc: 'JoinRequest 无应答', status: 'err',
+      note: '网关后面没有接 LoRaWAN 网络服务器：JoinRequest 转发不到服务器，自然没有 JoinAccept。把 LoRa 网关的 ETH 接到 LoRaWAN 服务器的 ETH。' });
+    node.state.err++; termPrint('入网失败：LoRa 网关未连接 LoRaWAN 服务器。', 'err'); return false;
+  }
   logLoRa('TX', node, gw, loraFrame(1, node, ''), 'Class A 终端发起入网请求（DevEUI 简化为节点名）。');
-  if (srv) logLoRa('TX', gw, srv, loraFrame(1, node, ''), '网关转发入网请求到网络服务器。');
+  logLoRa('TX', gw, srv, loraFrame(1, node, ''), '网关转发入网请求到网络服务器。');
   const cfg = node.cfg.lora;
   cfg.joined = true;
   cfg.devAddr = '2601' + pad2((Number(String(node.id).replace(/\D/g, '')) || 1) & 255) + '01';
+  /* 服务器登记节点（平台点先出现，等首次上行后有值） */
+  if (!srv.state.devs) srv.state.devs = {};
+  if (!srv.state.devs[node.id]) {
+    srv.state.devs[node.id] = { name: node.name, addr: cfg.devAddr, fcnt: cfg.fcnt || 0, hist: [] };
+  }
   logLoRa('RX', gw, node, loraFrame(2, node, ''), 'JoinAccept：服务器分配 DevAddr 并下发 RX1/RX2 窗口参数。');
   node.state.ok++; node.state.lastRx = S.sim.t;
   termPrint('入网成功：DevAddr = ' + cfg.devAddr, 'ok');
@@ -10479,6 +10918,7 @@ function recordLoRa(srv, node, payload, rssi, snr, fcnt) {
   if (!srv.state.devs) srv.state.devs = {};
   const v = parseFloat(payload);
   const cur = srv.state.devs[node.id] || (srv.state.devs[node.id] = { hist: [] });
+  if (!Array.isArray(cur.hist)) cur.hist = [];
   cur.name = node.name; cur.addr = node.cfg.lora.devAddr; cur.fcnt = fcnt;
   cur.rssi = rssi; cur.snr = snr; cur.t = S.sim.t;
   if (isFinite(v)) {
@@ -10833,10 +11273,19 @@ function coapResources(srv) {
   return srv.state.res;
 }
 function coapResValue(srv, r) {
+  if (r && r.srcVar) {
+    const b = (typeof platBoundRead === 'function') ? platBoundRead(srv, r) : null;
+    return b && b.ok ? Number(b.val) : null;
+  }
   if (r.reg != null && srv.regs && srv.regs[r.reg] != null) {
     return Number(srv.regs[r.reg]) / Math.pow(10, Number(r.digits) || 0);
   }
   return r.val;
+}
+function coapValText(srv, r) {
+  const v = coapResValue(srv, r);
+  const dg = r && r.digits != null ? Number(r.digits) : 0;
+  return (v != null && v !== '' && isFinite(Number(v))) ? Number(v).toFixed(dg) : '—';
 }
 function coapFrame(code, mid, path, payload, o) {
   o = o || {};
@@ -10882,17 +11331,20 @@ function coapGet(c, path, observe) {
     termPrint('该资源只接受 POST：' + path, 'err'); return false;
   }
   const val = coapResValue(srv, r);
-  const text = Number(val).toFixed(Number(r.digits) || 0);
+  const numOk = val != null && val !== '' && isFinite(Number(val));
+  const text = numOk ? Number(val).toFixed(Number(r.digits) || 0) : '—';
   logCoAP('RX', srv, c, coapFrame(69, mid, path, text, { type: 2 }),
     '2.05 Content：返回资源当前值' + (observe ? '，并建立 Observe 订阅关系。' : '。'));
-  if (!c.state.topics) c.state.topics = {};
-  const k = 'coap:' + path;
-  const t = c.state.topics[k] || (c.state.topics[k] = { hist: [], qos: 0 });
-  t.val = Number(text); t.t = S.sim.t;
-  t.hist.push({ t: S.sim.t, v: t.val });
-  if (t.hist.length > MAX_SAMPLES) t.hist.shift();
+  if (numOk) {
+    if (!c.state.topics) c.state.topics = {};
+    const k = 'coap:' + path;
+    const t = c.state.topics[k] || (c.state.topics[k] = { hist: [], qos: 0 });
+    t.val = Number(text); t.t = S.sim.t;
+    t.hist.push({ t: S.sim.t, v: t.val });
+    if (t.hist.length > MAX_SAMPLES) t.hist.shift();
+  }
   c.state.ok++; srv.state.ok++;
-  termPrint(path + ' = ' + text + ' ' + (r.unit || ''), 'ok');
+  termPrint(path + ' = ' + text + ' ' + (r.unit || ''), numOk ? 'ok' : 'warn');
   if (observe) {
     if (!c.state.coapObs) c.state.coapObs = [];
     if (!c.state.coapObs.some(x => x.path === path)) c.state.coapObs.push({ path, every: Number(c.cfg.coap.period) || 5000, last: S.sim.t });
@@ -10900,20 +11352,50 @@ function coapGet(c, path, observe) {
   }
   return true;
 }
+/* CoAP POST 核心：校验资源方法（GET 只读拒绝）、写绑定变量 / 资源值，并记请求 / 响应帧 */
+function coapApplyPost(c, srv, r, val) {
+  if (!srv || !r) return { ok: false, err: 'CoAP 服务器或资源不存在' };
+  const v = Number(val);
+  if (!isFinite(v)) return { ok: false, err: '写入值必须是数字' };
+  const mid = S.nextId++ & 0xFFFF;
+  logCoAP('TX', c, srv, coapFrame(2, mid, r.path, v), 'POST 请求：写入资源（非幂等）。');
+  if (String(r.method || 'GET').toUpperCase() !== 'POST') {
+    logCoAP('RX', srv, c, coapFrame(132, mid, r.path, 'Method Not Allowed', { type: 2 }),
+      '该资源方法为 GET（只读），拒绝 POST。', 'err');
+    return { ok: false, err: '资源 ' + r.path + ' 是只读资源（GET），不能写入' };
+  }
+  let wr = { ok: true };
+  if (r.srcVar) wr = (typeof platWriteVarRef === 'function') ? platWriteVarRef(r.srcVar, v) : { ok: false, err: '绑定变量不可写' };
+  else { r.val = v; r.reg = null; }
+  if (!wr.ok) {
+    logCoAP('RX', srv, c, coapFrame(132, mid, r.path, 'Bad Request', { type: 2 }), '写入失败：' + wr.err, 'err');
+    return wr;
+  }
+  logCoAP('RX', srv, c, coapFrame(65, mid, r.path, String(v), { type: 2 }), '2.01 Created：资源已写入。');
+  if (c && c.state) c.state.ok = (c.state.ok || 0) + 1;
+  if (srv && srv.state) srv.state.ok = (srv.state.ok || 0) + 1;
+  if (typeof refreshCardsSoft === 'function') refreshCardsSoft();
+  save();
+  return { ok: true, msg: '已写入 ' + srv.name + ' · ' + r.path + ' = ' + v.toFixed(r.digits == null ? 0 : Number(r.digits)) };
+}
 function coapPost(c, path, val) {
   const srv = coapServerOf(c);
   if (!srv) { termPrint('找不到 CoAP 服务器。', 'err'); return false; }
   const r = coapResources(srv).find(x => x.path === path);
   const mid = S.nextId++ & 0xFFFF;
-  logCoAP('TX', c, srv, coapFrame(2, mid, path, val), 'POST 请求：写入资源（非幂等）。');
   if (!r) {
+    logCoAP('TX', c, srv, coapFrame(2, mid, path, val), 'POST 请求：写入资源（非幂等）。');
     logCoAP('RX', srv, c, coapFrame(132, mid, path, 'Not Found', { type: 2 }), '资源不存在。', 'err');
     termPrint('资源不存在：' + path, 'err'); return false;
   }
-  r.val = Number(val); r.reg = null;
-  logCoAP('RX', srv, c, coapFrame(65, mid, path, String(val), { type: 2 }), '2.01 Created：资源已写入。');
-  c.state.ok++; srv.state.ok++;
-  refreshCardsSoft(); termPrint(path + ' ← ' + val, 'ok'); return true;
+  const res = coapApplyPost(c, srv, r, val);
+  if (!res.ok) { termPrint(res.err, 'err'); return false; }
+  termPrint(path + ' ← ' + val, 'ok'); return true;
+}
+/* 可视化终端（HMI）写 CoAP 资源：按路径取最新资源对象 */
+function coapPointPost(consumer, srv, r, val) {
+  const res = coapResources(srv).find(x => x.path === (r && (r.path || r)));
+  return coapApplyPost(consumer, srv, res || r, val);
 }
 function coapAutoObserve(dt) {
   for (const c of S.devices) {
@@ -10923,7 +11405,9 @@ function coapAutoObserve(dt) {
       if (S.sim.t - (o.last || 0) < Math.max(500, o.every)) continue;
       o.last = S.sim.t;
       const r = coapResources(srv).find(x => x.path === o.path); if (!r) continue;
-      const val = Number(coapResValue(srv, r)).toFixed(Number(r.digits) || 0);
+      const rv = coapResValue(srv, r);
+      if (rv == null || rv === '' || !isFinite(Number(rv))) continue;
+      const val = Number(rv).toFixed(Number(r.digits) || 0);
       logCoAP('RX', srv, c, coapFrame(69, S.nextId++ & 0xFFFF, o.path, val, { type: 1 }),
         'Observe 通知：资源 ' + o.path + ' 当前值 ' + val + ' ' + (r.unit || ''));
       if (!c.state.topics) c.state.topics = {};
@@ -10951,15 +11435,16 @@ function handleCoAP(cmd, a, d) {
     if (role !== 'coapserver') return termPrint('show resources 要在 CoAP 服务器上执行 —— 双击服务器设备再输入。', 'err');
     const rs = coapResources(d);
     termPrint('CoAP 资源表（' + rs.length + '）：', 'hl');
-    rs.forEach((r, i) => termPrint('  [' + (i + 1) + '] ' + r.path.padEnd(12) + r.method.padEnd(5) +
-      ' = ' + Number(coapResValue(d, r)).toFixed(r.digits || 0) + ' ' + (r.unit || '') +
-      (r.reg != null ? '  ← 400' + String(r.reg + 1).padStart(2, '0') : ''), 'ok'));
+    rs.forEach((r, i) => termPrint('  [' + (i + 1) + '] ' + r.path.padEnd(12) + String(r.method || 'GET').padEnd(5) +
+      ' = ' + coapValText(d, r) + ' ' + (r.unit || '') +
+      (r.reg != null ? '  ← 400' + String(r.reg + 1).padStart(2, '0') : '') +
+      (r.srcVar ? '  ← 变量' : ''), 'ok'));
     return true;
   }
   if (cmd === 'set' && lo === 'resource' && role === 'coapserver') {
     const r = coapResources(d).find(x => x.path === a[2]);
     if (!r) return termPrint('资源不存在：' + a[2], 'err');
-    r.val = Number(a[3]); r.reg = null; refreshCardsSoft(); save();
+    r.val = Number(a[3]); r.reg = null; r.srcVar = ''; refreshCardsSoft(); save();
     termPrint(r.path + ' = ' + r.val, 'ok'); return true;
   }
   if (cmd === 'set' && lo === 'period' && role === 'coapclient') {
@@ -10980,12 +11465,21 @@ function bacnetDevOf(c) {
   return segment(c, port.n, 'eth').find(d => DEFS[d.type].role === 'bacnetdev') || null;
 }
 function bacObjects(dev) {
-  if (!dev.state.objs) dev.state.objs = (dev.cfg.objects || []).map(o => Object.assign({}, o));
+  if (!dev.state.objs) dev.state.objs = (dev.cfg.objects || []).map(o => Object.assign({ hist: [] }, o));
+  dev.state.objs.forEach(o => { if (!Array.isArray(o.hist)) o.hist = []; });
   return dev.state.objs;
 }
 function bacValue(dev, o) {
+  if (o && o.srcVar) {
+    const b = (typeof platBoundRead === 'function') ? platBoundRead(dev, o) : null;
+    return b && b.ok ? Number(b.val) : null;
+  }
   if (o.reg != null && dev.regs && dev.regs[o.reg] != null) return Number(dev.regs[o.reg]) / 10;
   return o.val;
+}
+function bacValText(dev, o) {
+  const v = bacValue(dev, o);
+  return (v != null && v !== '' && isFinite(Number(v))) ? Number(v).toFixed(1) : '—';
 }
 function bacFrame(pdu, obj, prop, value, o) {
   o = o || {};
@@ -11015,7 +11509,7 @@ function bacBrowse(c) {
   logBac('RX', dev, c, bacFrame(0x14, null, null), 'IAm：设备回应自己的 Object ID 与 Vendor ID。');
   termPrint('BACnet 对象表（' + dev.name + '）：', 'hl');
   bacObjects(dev).forEach((o, i) => termPrint('  [' + (i + 1) + '] ' + o.id.padEnd(6) + o.name.padEnd(14) + o.type +
-    ' = ' + Number(bacValue(dev, o)).toFixed(1) + ' ' + (o.unit || '') + (o.ro ? '  [只读]' : '  [可写]'), 'ok'));
+    ' = ' + bacValText(dev, o) + ' ' + (o.unit || '') + (o.ro ? '  [只读]' : '  [可写]'), 'ok'));
   c.state.ok++; dev.state.ok++;
 }
 function bacRead(c, key) {
@@ -11023,21 +11517,44 @@ function bacRead(c, key) {
   const o = bacObjects(dev).find(x => x.id === key || x.name === key);
   if (!o) { termPrint('对象不存在：' + key, 'err'); return; }
   logBac('TX', c, dev, bacFrame(0x0C, o, 'Present_Value'), 'ReadProperty：读取对象的 Present_Value 属性。');
-  const v = Number(bacValue(dev, o)).toFixed(1);
+  const v = bacValText(dev, o);
   logBac('RX', dev, c, bacFrame(0x0D, o, 'Present_Value', v), 'ReadPropertyAck：返回属性值与状态码。');
   c.state.ok++; dev.state.ok++;
   termPrint(o.id + ' ' + o.name + ' = ' + v + ' ' + (o.unit || ''), 'ok');
+}
+/* BACnet WriteProperty 核心：校验只读对象、写绑定变量 / 对象值，并记请求 / 应答帧 */
+function bacApplyWrite(c, dev, o, val) {
+  if (!dev || !o) return { ok: false, err: 'BACnet 设备或对象不存在' };
+  const v = Number(val);
+  if (!isFinite(v)) return { ok: false, err: '写入值必须是数字' };
+  if (o.ro) return { ok: false, err: '对象 ' + o.id + ' 是只读属性（AI/BI），不能写。' };
+  logBac('TX', c, dev, bacFrame(0x0F, o, 'Present_Value', v), 'WriteProperty：写 AV/BV 的 Present_Value。');
+  if (o.srcVar) {
+    const wr = (typeof platWriteVarRef === 'function') ? platWriteVarRef(o.srcVar, v) : { ok: false, err: '绑定变量不可写' };
+    if (!wr.ok) {
+      logBac('RX', dev, c, bacFrame(0x10, o, 'Present_Value', v), 'WritePropertyAck：写入失败（' + wr.err + '）', 'err');
+      return wr;
+    }
+  } else { o.val = v; o.reg = null; }
+  logBac('RX', dev, c, bacFrame(0x10, o, 'Present_Value', v), 'WritePropertyAck：写入成功。');
+  if (c && c.state) c.state.ok = (c.state.ok || 0) + 1;
+  if (dev && dev.state) dev.state.ok = (dev.state.ok || 0) + 1;
+  if (typeof refreshCardsSoft === 'function') refreshCardsSoft();
+  save();
+  return { ok: true, msg: '已写入 ' + dev.name + ' · ' + o.id + ' = ' + v.toFixed(1) };
 }
 function bacWrite(c, key, val) {
   const dev = bacnetDevOf(c); if (!dev) { termPrint('找不到 BACnet 设备。', 'err'); return; }
   const o = bacObjects(dev).find(x => x.id === key || x.name === key);
   if (!o) { termPrint('对象不存在：' + key, 'err'); return; }
-  if (o.ro) { termPrint('对象 ' + o.id + ' 是只读属性（AI），不能写。', 'err'); return; }
-  logBac('TX', c, dev, bacFrame(0x0F, o, 'Present_Value', val), 'WriteProperty：写 AV/BV 的 Present_Value。');
-  o.val = Number(val); o.reg = null;
-  logBac('RX', dev, c, bacFrame(0x10, o, 'Present_Value', val), 'WritePropertyAck：写入成功。');
-  c.state.ok++; dev.state.ok++; refreshCardsSoft();
+  const r = bacApplyWrite(c, dev, o, val);
+  if (!r.ok) { termPrint(r.err, 'err'); return; }
   termPrint(o.id + ' ← ' + val, 'ok');
+}
+/* 可视化终端（HMI）写 BACnet 对象 */
+function bacPointWrite(consumer, dev, obj, val) {
+  const o = bacObjects(dev).find(x => x.id === (obj && (obj.id || obj)));
+  return bacApplyWrite(consumer, dev, o || obj, val);
 }
 function handleBAC(cmd, a, d) {
   const role = DEFS[d.type].role, lo = (a[1] || '').toLowerCase();
@@ -11049,13 +11566,13 @@ function handleBAC(cmd, a, d) {
     const os = bacObjects(d);
     termPrint('BACnet 对象（' + os.length + '）：', 'hl');
     os.forEach((o, i) => termPrint('  [' + (i + 1) + '] ' + o.id + '  ' + o.name + '  ' + o.type + ' = ' +
-      Number(bacValue(d, o)).toFixed(1) + ' ' + (o.unit || '') + (o.ro ? '  [只读]' : '  [可写]'), 'ok'));
+      bacValText(d, o) + ' ' + (o.unit || '') + (o.ro ? '  [只读]' : '  [可写]'), 'ok'));
     return true;
   }
   if (cmd === 'set' && lo === 'obj' && role === 'bacnetdev') {
     const o = bacObjects(d).find(x => x.id === a[2] || x.name === a[2]);
     if (!o) return termPrint('对象不存在：' + a[2], 'err');
-    o.val = Number(a[3]); o.reg = null; refreshCardsSoft(); save();
+    o.val = Number(a[3]); o.reg = null; o.srcVar = ''; refreshCardsSoft(); save();
     termPrint(o.id + ' = ' + o.val, 'ok'); return true;
   }
   return false;
@@ -11072,6 +11589,11 @@ function nbBSOf(node) {
   const oe = otherEnd(node.id, 'NB'); if (!oe) return null;
   const bs = byId(oe.d);
   return bs && DEFS[bs.type].role === 'nbiotbs' ? bs : null;
+}
+/* 基站经以太网连到的 NB-IoT 物联网平台（真实架构：终端 → 基站 → 核心网 → 平台 → 应用） */
+function nbPlatformOf(bs) {
+  if (!bs) return null;
+  return segment(bs, 'ETH', 'eth').find(d => DEFS[d.type].role === 'nbiotplatform') || null;
 }
 function nbFrame(type, node, payload, o) {
   o = o || {};
@@ -11106,10 +11628,18 @@ function nbAttach(node) {
     node.state.err++; termPrint('入网失败：找不到 NB-IoT 基站。', 'err'); return false;
   }
   const c = node.cfg.nbiot;
+  const pf = nbPlatformOf(bs);
   logNB('TX', node, bs, nbFrame(1, node, null, { state: 'IDLE' }), '随机接入：前导码 → RAR → 竞争解决（简化）。');
   c.rsrp = -95 - Math.round(Math.random() * 15);
   c.sinr = Math.round((Math.random() * 10 - 2) * 10) / 10;
   c.attached = true; c.state = 'IDLE'; c.ip = '10.12.' + (Number(String(node.id).replace(/\D/g, '')) % 255) + '.7';
+  if (pf) {
+    logNB('TX', bs, pf, nbFrame(1, node, null, { state: 'IDLE' }), '基站经以太网把 AttachRequest 转送 NB-IoT 物联网平台（核心网简化）。');
+    if (!pf.state.ues) pf.state.ues = {};
+    pf.state.ues[node.id] = { name: node.name, ip: c.ip, rsrp: c.rsrp, sinr: c.sinr, t: S.sim.t, val: null, last: null, hist: [] };
+    logNB('RX', pf, bs, nbFrame(2, node, c.ip, { state: 'IDLE', rate: 25, latency: 1.8 }),
+      '平台返回 AttachAccept：分配 IP，下发 PSM / eDRX 参数。');
+  }
   logNB('RX', bs, node, nbFrame(2, node, c.ip, { state: 'IDLE', rate: 25, latency: 1.8 }),
     'AttachAccept：分配 IP，下发 PSM/eDRX 参数；RSRP ' + c.rsrp + 'dBm，SINR ' + c.sinr + 'dB。');
   node.state.ok++; node.state.lastRx = S.sim.t;
@@ -11154,6 +11684,30 @@ function nbUplink(node, payload, auto) {
       if (t.hist.length > MAX_SAMPLES) t.hist.shift();
     }
   }
+  const pf = nbPlatformOf(bs);
+  if (pf) {
+    logNB('TX', bs, pf, nbFrame(3, node, pl, { state: 'ACTIVE', rate, latency }),
+      '基站经以太网上送 NB-IoT 物联网平台（北向接口），应用 / 大屏从平台读取数据。');
+    if (!pf.state.ues) pf.state.ues = {};
+    const rec = pf.state.ues[node.id] || (pf.state.ues[node.id] = { name: node.name, hist: [] });
+    if (!Array.isArray(rec.hist)) rec.hist = [];
+    rec.name = node.name; rec.ip = c.ip; rec.rsrp = c.rsrp; rec.sinr = c.sinr; rec.t = S.sim.t; rec.last = pl;
+    const pv = parseFloat(pl);
+    if (isFinite(pv)) {
+      rec.val = pv; rec.hist.push({ t: S.sim.t, v: pv });
+      if (rec.hist.length > MAX_SAMPLES) rec.hist.shift();
+      if (!pf.state.topics) pf.state.topics = {};
+      const tk = 'nbiot:' + node.name;
+      const t = pf.state.topics[tk] || (pf.state.topics[tk] = { hist: [], qos: 0 });
+      t.val = pv; t.t = S.sim.t; t.hist = rec.hist;
+    }
+    pf.state.lastRx = S.sim.t; pf.state.ok = (pf.state.ok || 0) + 1;
+    logNB('RX', pf, bs, nbFrame(4, node, 'ACK', { state: 'ACTIVE', latency: 0.9 }), '平台确认接收（下行 ACK）。');
+  } else {
+    logPkt({ dir: 'RX', medium: 'nbiot', src: '—', srcId: '', dst: bs.name, dstId: bs.id, hex: 'TIMEOUT',
+      fields: [], ok: false, desc: '上行未上送平台', status: 'warn',
+      note: '基站没有接到 NB-IoT 物联网平台（基站的 ETH 未连线）：数据停在基站，应用 / 大屏读不到。把基站 ETH 接到「NB-IoT 物联网平台」的 ETH。' });
+  }
   logNB('RX', bs, node, nbFrame(4, node, 'ACK', { state: 'ACTIVE', latency: 0.9 }), '下行确认，随后回到 IDLE。');
   c.state = 'IDLE';
   if (!auto) { termPrint('已上报 ' + pl + '（RSRP ' + c.rsrp + 'dBm，速率 ' + rate + 'kbps）', 'ok'); openWorkbench('packets'); }
@@ -11192,13 +11746,14 @@ function handleNB(cmd, a, d) {
     termPrint('  PSM 深睡时不能发包，需先 wake 唤醒。', 'dim');
     return true;
   }
-  if (cmd === 'show' && lo === 'link' && role === 'nbiotbs') {
+  if (cmd === 'show' && (lo === 'link' || lo === 'devices') && (role === 'nbiotbs' || role === 'nbiotplatform')) {
     const us = d.state.ues || {};
-    termPrint('基站下挂终端（' + Object.keys(us).length + '）：', 'hl');
+    termPrint((role === 'nbiotplatform' ? '平台下挂终端（' : '基站下挂终端（') + Object.keys(us).length + '）：', 'hl');
     Object.keys(us).forEach(id => {
       const u = us[id];
       termPrint('  ' + u.name + '  ' + u.ip + '  RSRP=' + u.rsrp + 'dBm  SINR=' + u.sinr + 'dB' +
-        (u.last != null ? '  最近=' + u.last : ''), 'ok');
+        (u.val != null ? '  上行值=' + u.val : '') +
+        (u.last != null && u.val == null ? '  最近=' + u.last : ''), 'ok');
     });
     return true;
   }
@@ -11726,17 +12281,20 @@ const LABS = [
   {
     id: 'nbiot-psm', group: '⑧ LPWAN 与网关', diff: 'mid', name: 'NB-IoT 入网、上报与 PSM 深睡',
     goal: '用链路属性建模 NB-IoT：attach 入网看 RSRP/SINR，uplink 上报，sleep 进 PSM 后无法发包，wake 唤醒恢复。',
-    expect: 'attach 后分配 IP 并显示 RSRP/SINR；sleep 后 uplink 被拒绝，wake 后恢复；基站 show link 有终端记录。',
+    expect: 'attach 后分配 IP 并显示 RSRP/SINR；sleep 后 uplink 被拒绝，wake 后恢复；基站 show link 有终端记录，平台 show devices 有上行值。',
     hint: [
       '双击 NB-Node 输入 attach，看 AttachAccept 分配的 IP 与信号质量。',
       '输入 uplink 26.5 上报；再输入 sleep 进 PSM，此时 uplink 会被拒绝。',
-      '输入 wake 后重新 uplink；点「运行」看按周期自动上报，双击 NB-BS 输入 show link 看终端表。'
+      '输入 wake 后重新 uplink；点「运行」看按周期自动上报，双击 NB-BS 输入 show link 看终端表。',
+      '双击 NB-IoT-Platform 输入 show devices，看平台收到的终端上行值（可视化终端从平台读数据）。'
     ],
     build() {
       S.devices = []; S.wires = []; S.notes = [];
       const n = addDevice('nbiotNode', 120, 100, { name: 'NB-Node' });
-      const bs = addDevice('nbiotBS', 520, 100, { name: 'NB-BS' });
+      const bs = addDevice('nbiotBS', 400, 100, { name: 'NB-BS' });
+      const pf = addDevice('nbiotPlatform', 700, 100, { name: 'NB-IoT-Platform' });
       wireUp(n, 'NB', bs, 'NB');
+      wireUp(bs, 'ETH', pf, 'ETH');
       S.activeDev = n.id; updateAnalogChannels(false);
     }
   },
@@ -11861,7 +12419,7 @@ function stripRuntime(cfg) {
   return out;
 }
 function projectText() {
-  const lines = ['@project NE_IOTSIM v1.6.7'];
+  const lines = ['@project NE_IOTSIM v1.6.8'];
   for (const d of S.devices) {
     /* OPC / CoAP / BACnet 的节点表在运行态编辑：写工程前同步回 cfg，刷新/导入不丢 */
     if (typeof syncTablesToCfg === 'function') syncTablesToCfg(d);
@@ -11873,7 +12431,7 @@ function projectText() {
   lines.push('@end');
   /* 运行态历史不写进工程：曲线是仿真实时生成的，写进去会让文件膨胀且重载后混入旧数据 */
   lines.push(JSON.stringify({
-    app: 'NE_IOTSIM', ver: '1.6.7', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
+    app: 'NE_IOTSIM', ver: '1.6.8', independent: true, devices: S.devices, wires: S.wires, notes: S.notes,
     lab: S.lab, labName: S.labName, view: S.view
   }, (k, v) => (k === 'hist' || k === 'history' || k === 'varHist' || k === 'varLast' || k === 'last' ||
     /* 规则命中统计是运行态 */
@@ -11999,21 +12557,23 @@ function showHelp() {
     'MQTT 改 Topic / 上报周期 / QoS；规则、网关映射、OPC 节点、CoAP 资源、BACnet 对象都能直接增删行。' +
     '抽屉非模态，画布仍可交互；顶部读数条显示当前值与最近报文；「—」最小化只留读数条，Esc 或 × 关闭。' +
     '工作台只做全局用途：设备控制台（可多开、× 关闭单个）、报文监视器、数据看板、全局设置。</p></div>' +
-    '<div class="kv"><b>变量要自己建（重要）</b><p>画面里能绑定的数据源<b>只有手动建立的变量</b>，设备通道不会自动出现——和真实组态软件一样。' +
-    '做法：双击「Modbus 主站」或「PLC」，配置抽屉 →「变量映射表」→ 添加一行：变量名 / 设备ID或名称 / 寄存器 / 比例 / 上下限，' +
-    '例如 <code>炉温 / TH-01 / 40001 / 0.1 / 0~60</code>。保存后变量才会出现在数据看板与页面编辑器的数据源里。' +
+    '<div class="kv"><b>变量 / 平台点要自己建（重要）</b><p>画面里能绑定的数据源<b>只有手动建立的变量与平台点</b>，现场设备通道不会自动出现——和真实组态软件一样。' +
+    '做法：双击「Modbus 主站」或「PLC」，配置抽屉 →「变量映射表」→ 添加一行：变量名 / 设备ID或名称 / 寄存器 / 比例 / 上下限 / <b>轮询周期</b>，' +
+    '例如 <code>炉温 / TH-01 / 40001 / 0.1 / 0~60 / 500ms</code>。保存后变量才会出现在数据看板与页面编辑器的数据源里。' +
+    '<b>主站变量是采集点（tag）</b>：主站按轮询周期自动发 03 读帧把值存进缓存，画面读缓存；还没轮询到或轮询失败 / 停止时数值卡显示 — 并提示原因（PLC 变量直接读本机寄存器，不需要轮询）。' +
+    '平台设备（OPC UA 服务器、LoRaWAN 服务器、NB-IoT 物联网平台、CoAP 服务器、BACnet 设备）的数据点是平台点：OPC 节点、CoAP 资源、BACnet 对象可直接绑定主站 / PLC 变量，LoRaWAN / NB-IoT 来自真实上行；大屏添加这些平台设备为「设备连接」后即可绑定。' +
     '（MQTT 实验例外：已订阅的主题本身就是数据源。）</p></div>' +
     '<div class="kv"><b>画面要按 IP 添加设备</b><p>可视化终端 / 看板的左侧先有「<b>设备连接</b>」：从下拉里选一台设备加进去，' +
     '每行显示它的 <b>IP:端口</b> 与连通状态。<b>多台主站 / PLC 靠 IP 区分</b>，变量名也会带上所属设备（如 温度 · M-1、温度 · M-2），不会混。' +
     '没配置设备连接时变量列表是空的——这是刻意设计：真实组态也是先建连接、再选变量。移除设备会同时清掉它在本画面的数据源。' +
     '接入交换机后状态变「已连通」，数值立刻恢复；断线则显示「未连通」。</p></div>' +
     '<div class="kv"><b>数据源必须真的连得上</b><p>画面取值按真实链路判断：' +
-    '<b>可视化终端 / 看板 → 采集设备（主站 / PLC / 网关）→ 从站</b>，两段都通才读得到。' +
+    '<b>可视化终端 / 看板 → 采集 / 平台设备（主站 / PLC / Broker / OPC UA 服务器 / LoRaWAN 服务器 / NB-IoT 平台 / CoAP 服务器 / BACnet 设备）→ 现场从站 / 网关 / 基站</b>，链路通才读得到。' +
     '没接线时数值显示 <code>--</code> 并标注「未连通」，写变量按钮也会置灰；把终端接到交换机、主站接到同一网段后立即恢复。' +
     '这样学生必须先接线再谈数据，不能凭空取值。</p></div>' +
     '<div class="kv"><b>可视化终端（组态终端 / Web 只读看板）</b><p>Web 看板与可视化终端已合并为一台设备：「应用与展示」只有一个入口，配置抽屉「页面设置 → 应用类型」切换模式。双击打开页面编辑器：左侧「设备与变量」列出已建立的变量，点一下加入画面，再给组件绑定。' +
     '组件有数值卡 / 仪表盘 / 实时曲线 / 状态灯 / <b>柱状图（可多变量对比）</b> / <b>按钮（写变量）</b> / <b>设置值（写变量）</b> / 文字。' +
-    '按钮点击即按「写入值」写寄存器或线圈（自动按比例换算），设置值组件运行时可输入。' +
+    '按钮点击即按「写入值」写寄存器或线圈（自动按比例换算；主站变量由主站下行 Modbus 06 写寄存器 / 05 写线圈帧），设置值组件运行时可输入；绑定平台点时走平台写入（OPC UA WriteRequest / CoAP POST / BACnet WriteProperty，报文监视器可见）。' +
     '组态终端模式可拖动排序、可放按钮与设置值写入控制、可导出独立 HTML；Web 看板模式是只读固定布局，只有显示组件、不可拖动、不提供导出（旧工程里的 Web 看板自动迁移为这种模式）。</p></div>' +
     '<div class="kv"><b>MQTT 完整闭环</b><p>' +
     '① <b>Broker</b>：可设<b>用户名/密码</b>（CONNECT 时校验，不对返回 CONNACK 0x04）；' +
@@ -12028,7 +12588,7 @@ function showHelp() {
     '订阅行选了<b>联动输出</b>（LED / DO1 / AO1）时收到消息额外动作：<code>1</code> / <code>on</code> 闭合、<code>0</code> / <code>off</code> 断开，DO1–COM 接指示灯可直接看到灯亮。两台终端互发：A 点「发布 AI1」，B 订阅 A 的 AI1 主题即可看到数值 —— 没有大屏也能完成实验。<br>' +
     '④ <b>MQTT I/O 终端</b>：四类通道齐全 —— <b>AI1</b> 接 4–20mA / 0–10V 变送器（AI1+/AI1-）；<b>DI1</b> 用卡片/抽屉按钮模拟开关量输入（0/1，变化立即发布）；<b>DO1 + LED</b> 订阅联动开关量输出；<b>AO1</b> 模拟量输出（值显示，0–100% → 4–20mA / 0–10V），订阅表选「模拟量输出 AO1」后按数值设定并回发反馈。AI1 / DI1 / AO1 各有独立发布主题与「发布」按钮，也都作为看板/可视化终端数据源；多台终端默认主题自动按 factory/line1、line2… 分线，避免串数据。终端需 24V 供电才能连接与输出。<br>' +
     '⑤ <b>Broker MQTT 变量表（点表）</b>：变量分方向 —— <b>订阅变量（读状态主题，只读）</b> / <b>发布变量（写控制主题，只写）</b>，同一物理点成对（如 LED 状态 + LED 控制、DO1 状态 + DO1 控制、AO1 输出 + AO1 控制）：变量名 / <b>数据类型</b>（位 BOOL / 有符号字 INT / 字 WORD / 双字 DINT / 浮点 REAL）/ 状态主题（订阅）/ 控制主题（发布）/ 单位 / 比例 / 小数 / 上下限。点「从网内 MQTT 终端生成点表」成对生成（AI1/DI1 只有订阅；AO1/LED/DO1 订阅+发布；每台 MQTT I/O 终端共 8 条：AI1 状态、DI1 状态、AO1 输出/控制、DO1 状态/控制、LED 状态/控制）；位/字类型写入前校验（位只能 0/1、字/双字整数范围），超出直接拒绝。<br>' +
-    '⑥ <b>大屏（可视化终端）</b>：先加设备连接（只加 Broker 就只列 Broker 变量，终端裸主题不出现），变量加入画面：数值卡 / 仪表盘 / 曲线 / 状态灯只列<b>订阅变量</b>（读状态主题）；按钮 / 设置值只列<b>发布变量</b>，「写入到」选 <b>MQTT 发布变量（发布控制主题）</b>（绑定发布变量时自动选中），只发控制命令；设备执行后回发状态主题，状态卡随之变化。想直接发任意主题仍可选「MQTT 自定义主题（高级）」。<br>' +
+    '⑥ <b>大屏（可视化终端）</b>：先加设备连接（只加 Broker 就只列 Broker 变量，终端裸主题不出现；加 OPC UA 服务器 / LoRaWAN 服务器 / NB-IoT 物联网平台 / CoAP 服务器 / BACnet 设备则列平台点），变量加入画面：数值卡 / 仪表盘 / 曲线 / 状态灯只列<b>订阅变量 / 只读平台点</b>；按钮 / 设置值只列<b>发布变量 / 可写平台点</b>：「写入到」选 <b>MQTT 发布变量（发布控制主题）</b> 或 <b>平台点写入（OPC UA Write / CoAP POST / BACnet WriteProperty）</b>；设备执行后状态回写。想直接发任意主题仍可选「MQTT 自定义主题（高级）」。<br>' +
     '报文监视器里 MQTT 帧带 IP:端口（客户端临时源端口 ↔ Broker 1883）；QoS1/2 的确认（PUBACK / PUBREC / PUBREL / PUBCOMP）在发布端↔Broker 与 Broker↔订阅端两侧都有；' +
     'Clean Session 下断开后 Broker 会移除该客户端订阅，不再向离线客户端转发。</p></div>' +
     '<div class="kv"><b>串口服务器（有源设备）</b><p>串口服务器把 RS485 上的 RTU 从站映射成 TCP：主站按 <b>IP:端口 + 单元 ID</b> 访问。' +
@@ -12103,7 +12663,7 @@ function showAbout() {
   openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
     '<h2>关于</h2><button class="btn" id="modalClose">关闭</button></div><div class="mb about">' +
     '<svg class="about-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.7 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
+    '<div class="about-name">新易物联网沙盘</div><div class="about-ver">v1.6.8 · 独立项目（发布版 · Modbus / MQTT / OPC UA / LoRa / NB-IoT / CoAP / BACnet）</div>' +
     '<p>单文件、零安装、完全离线的物联网教学仿真器。独立项目，不与其他沙盘互通，也不联网、不采集真实数据。</p>' +
     '<p>当前版本：Modbus RTU/TCP、MQTT 3.1.1、OPC UA、LoRaWAN、NB-IoT 链路、CoAP、BACnet/IP、Modbus→MQTT 网关转换、十六进制报文手工注入；标准信号与模拟量输出、规则引擎、可视化页面编辑与独立 HTML 导出；25 个实验。</p>' +
     '<p class="hint">教学模拟器，不是真实协议栈。不联网、不采集数据。Copyright © 2026 新易科技工作室 NewE · MIT License</p>' +
@@ -12262,7 +12822,7 @@ function init() {
   syncClock(); bindUI(); termOpen(false);
   if (!restored) setTimeout(() => {
     openModal('<div class="mh"><svg class="mh-logo" viewBox="0 0 820 232"><use href="#neweLogo"/></svg>' +
-      '<h2>新易物联网沙盘 v1.6.7</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
+      '<h2>新易物联网沙盘 v1.6.8</h2><button class="btn" id="modalClose">开始</button></div><div class="mb">' +
       '<p>已为你加载「Modbus RTU 读温湿度」实验拓扑。三步走：</p><ol>' +
       '<li>点顶栏「运行」启动仿真时钟；</li>' +
       '<li>双击画布上的 <b>Master-01</b>，输入 <code>poll 1 40001 2</code>；</li>' +

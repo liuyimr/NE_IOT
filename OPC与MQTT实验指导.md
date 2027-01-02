@@ -1,6 +1,6 @@
 # OPC UA 与 MQTT 实验指导
 
-> 适用版本：NE_IOTSIM v1.6.7（v1.5.0 及以上可用，新功能见各节标注）  
+> 适用版本：NE_IOTSIM v1.6.8（v1.5.0 及以上可用，新功能见各节标注）  
 > 打开方式：双击 `NE_IOTSIM.html`，或用在线版 <https://liuyimr.github.io/NE_IOT/>  
 > 适用对象：物联网 / 工业网络 / 自动化专业，建议已完成「Modbus RTU 读温湿度」实验
 
@@ -463,7 +463,7 @@ sub factory/line1/temp         ← 再订阅对的
    ```
    show nodes
    ```
-   看节点如何**绑定**到寄存器 40001 / 40002 —— 这就是"信息模型"到"现场数据"的映射。
+   看节点如何**绑定**到寄存器 40001 / 40002 —— 这就是"信息模型"到"现场数据"的映射；节点表里还能看到 **只读(1/0)**（AccessLevel：Temperature / Humidity 只读、Setpoint 读写）与 **绑定现场变量**（选主站 / PLC 的变量后，节点值跟随现场数据实时刷新并记历史曲线）。
 5. 写一个节点（回到客户端）：
    ```
    write ns=1;i=3 28
@@ -481,6 +481,8 @@ node add 压力 Double 0 kPa 40005
 **要理解的点**
 
 - 状态码 `Good` / `Bad` 是 OPC UA 的价值之一：不仅给值，还告诉你**值可不可信**。
+- AccessLevel（只读 / 读写）是节点属性：写只读节点会被服务器拒绝（`BadNotWritable` 语义）；真实工程里温度 / 湿度这类测量值只读，设定值（Setpoint）才可写。
+- OPC UA 服务器是**平台层**：把现场数据包装成地址空间，供可视化终端（HMI）和 OPC UA 客户端一起读 / 订阅 / 写；大屏添加 OPC UA 服务器为设备连接后，节点就是可绑定的平台数据点。
 - NodeId 是**定位符**，不是地址。它由服务器分配，客户端不应硬编码。
 
 ---
@@ -514,6 +516,30 @@ node add 压力 Double 0 kPa 40005
 | 适用   | 少量、低频   | 大量、需实时       |
 
 **思考题**：如果 1000 个节点都要监视，轮询和订阅的报文量差多少？
+
+---
+
+### 实验 10：平台数据点上大屏 —— OPC UA / LoRaWAN / NB-IoT / CoAP / BACnet
+
+**目标**：真实项目里大屏（HMI）不直接读现场传感器，而是读**平台层**汇聚的数据点；本沙盘把 OPC UA 地址空间、LoRaWAN 服务器、NB-IoT 物联网平台、CoAP 资源、BACnet 对象都建模成平台点，可在大屏绑定（读状态）并在可写时下发控制（走对应协议报文）。
+
+**步骤**
+
+1. **OPC UA**：拓扑接交换机 → `OPCUA-Server` / `Master-01`（485 接 `TH-01`）/ `HMI-01` → 点运行。`HMI-01` 打开页面编辑器，左侧「设备连接」添加 `OPCUA-Server`（出现 3 个平台点：Temperature / Humidity 只读、Setpoint 读写）。
+   - 数值卡绑 `OPC UA 服务器 · Temperature`；服务器节点表把 Temperature 的「绑定现场变量」选为 `Master-01 · 温度` → 曲线随现场温度变化（节点值跟随变量刷新，不再是一条直线）。
+   - 按钮绑 `Setpoint`（写入值 42）→ 点按钮：报文监视器出现 `WriteRequest` / `WriteResponse`，服务器节点值变 42；把按钮改绑只读的 `Temperature` 会被拒绝（提示平台点只读）。
+2. **LoRaWAN**：交换机接 `LoRa-GW`、`LoRa-Server`、`HMI-01`（`LoRa-Node` RF → 网关 RF；网关 ETH → 交换机）。先不接 `LoRa-Server` 时节点 `join` 失败（没有服务器返回 JoinAccept）；接上后 `join` 成功 → 服务器「已入网节点」出现该节点；`uplink 26.5` 后，大屏添加 `LoRa-Server` 为设备连接，数据源出现「LoRa-Server · LoRa-Node 上行」（只读，带历史曲线）。
+3. **NB-IoT**：`NB-Node` NB 口 → `NB-BS`；`NB-BS` ETH → `NB-IoT-Platform` ETH；交换机接 `NB-BS` 与管理大屏。节点 `attach` / `uplink 26.5` 后，平台配置抽屉「平台下挂终端」或 `show devices` 看到终端与上行值；大屏添加 `NB-IoT-Platform`，数据源出现「NB-IoT-Platform · NB-Node 上行」（只读）。断开基站到平台的网线再 `uplink`：报文提示「上行未上送平台」，大屏无数据。
+4. **CoAP**：大屏添加 `CoAP-Server`（IP:5683）：`/s/temp`、`/s/light` 是 GET 只读点，`/a/relay` 是 POST 可写点；按钮绑 `/a/relay` 写入 1 → 报文监视器出现 `POST /a/relay` 与 `2.01 Created`；试着写 `/s/temp` 被拒绝。资源表「绑定现场变量」同样可让资源跟随主站变量刷新。
+5. **BACnet**：大屏添加 `BACnet-Dev`（IP:47808）：AI:1 / AI:2 只读，AV:1 可写；设置值组件绑 `BACnet-Dev · Setpoint` 写入 22 → 报文出现 `WriteProperty AV:1` / `WritePropertyAck`；AI:1 绑定现场变量后数值卡随现场数据变化。
+6. **Modbus 控制闭环（含轮询缓存）**：`Master-01` 485 接 `TH-01`（`PSU` 给变送器 / 传感器供电），主站「变量映射表」建一行 `温度 / TH-01 / 40001 / 比例 0.1 / 轮询周期 500`。点运行后报文监视器出现主站按周期自动发出的 **03 读保持寄存器** TX/RX；大屏添加 `Master-01`、数值卡绑 `温度` → 有值且在动。**把 485 线断开**：03 轮询超时，几个周期后数值卡变 `—` 并提示「主站轮询失败或已停止…数据过期」，接回后恢复。按钮绑 `温度`（写值 35）→ 报文出现 **06 写单寄存器** TX/RX；线圈按钮出现 **05 写单线圈** 帧，从站寄存器 / 线圈随之变化。
+
+**要理解的点**
+
+- 大屏只接**采集 / 平台层**（主站 / PLC / Broker / OPC UA 服务器 / LoRaWAN 服务器 / NB-IoT 平台 / CoAP 服务器 / BACnet 设备），不直接读现场传感器：真实的 HMI 也是这样接 SCADA / 平台，而不是接温度计的探头。
+- 平台点也分**只读 / 可写**：只读点（OPC 只读节点、LoRaWAN / NB-IoT 上行、CoAP GET、BACnet AI）只能显示；可写点（OPC 读写节点、CoAP POST、BACnet AV）用按钮 / 设置值下发，并且**通过对应协议产生报文**（WriteRequest / POST / WriteProperty），不是直接改内存。
+- 平台点的值应该来自现场：OPC / CoAP / BACnet 点绑定到主站 / PLC 变量后随现场刷新并记历史；LoRaWAN / NB-IoT 来自真实上行帧；这样订阅与曲线才有工程意义。
+- 大屏读主站变量读的是主站轮询缓存（真实 HMI 读采集层实时库）：画面刷新不会额外发串口帧，但如果主站根本没轮询成功（断线 / 波特率不符 / 从站断电 / 仿真没运行），画面就没有数据 —— 数据是从现场一轮一轮读上来的，不是凭空直读从站内存。
 
 ---
 
